@@ -40,6 +40,60 @@
     </div>
   </header>
 
+  <!-- 교통비 전표 처리 순서. 접힌 상태에서도 단계 이름은 한 줄로 보인다. 펼침 여부는 이 기기에 기억한다. -->
+  <details class="process-guide" id="processGuide">
+    <summary>
+      <span class="pg-title">교통비 전표 처리 순서</span>
+      <span class="pg-steps">
+        <span class="pg-chip">① 기안</span><span class="pg-arrow">→</span>
+        <span class="pg-chip">② 영수증 스캔</span><span class="pg-arrow">→</span>
+        <span class="pg-chip">③ 전표 확인</span><span class="pg-arrow">→</span>
+        <span class="pg-chip">④ 내보내기</span><span class="pg-arrow">→</span>
+        <span class="pg-chip">⑤ ERP 등록</span>
+      </span>
+      <span class="pg-toggle" aria-hidden="true"></span>
+    </summary>
+    <ol class="pg-body">
+      <li>
+        <div class="pg-h">① Konabase에서 기안 먼저</div>
+        <ul>
+          <li>당일 외근·야근 택시 → <b>교통비(택시비) 정산 신청서</b></li>
+          <li>1박 이상 국내·해외 출장 → <b>출장신청서</b></li>
+          <li>자차 유류대·통행료·주차료 → <b>자차사용비용정산내역서</b></li>
+          <li>모두 HR팀 합의 결재가 필요합니다.</li>
+        </ul>
+      </li>
+      <li>
+        <div class="pg-h">② 영수증 스캔</div>
+        <ul>
+          <li>개인카드 영수증(신용카드 매출전표, 현금영수증)을 찍으면 전표가 자동으로 만들어집니다.</li>
+          <li>법인카드 사용분은 대상이 아닙니다.</li>
+        </ul>
+      </li>
+      <li>
+        <div class="pg-h">③ 전표 확인</div>
+        <ul>
+          <li>계정과목이 맞는지 확인하세요. 헷갈리면 <b>잘 모르겠어요</b>를 누르세요.</li>
+          <li>빨간 글씨 <b>계정과목 직접 입력 필요</b> 전표가 남아 있지 않아야 합니다.</li>
+        </ul>
+      </li>
+      <li>
+        <div class="pg-h">④ 월말에 내보내기</div>
+        <ul>
+          <li><b>📥 내보내기</b>를 누르면 엑셀과 영수증 이미지가 ZIP 하나로 받아집니다.</li>
+          <li>영수증 원본은 해당 월 종료 <span id="processRetentionDays">90</span>일 뒤 삭제되니 미리 받아두세요.</li>
+        </ul>
+      </li>
+      <li>
+        <div class="pg-h">⑤ ERP 전표 등록</div>
+        <ul>
+          <li>회계일은 <b>지출한 달의 말일</b>입니다(엑셀 맨 위에 표시).</li>
+          <li>엑셀 내용을 ERP 전표에 올리고, 영수증과 기안문을 증빙으로 첨부합니다.</li>
+        </ul>
+      </li>
+    </ol>
+  </details>
+
   <!-- 분할 레이아웃 컨테이너 시작 -->
   <div class="split-layout">
     

@@ -2534,6 +2534,14 @@ document.getElementById('fDate').value=ymd(new Date());
 // 안내 문구의 보관 기간은 상수에서 생성해 값 변경 시 문구 누락을 막는다.
 document.getElementById('retentionDaysText').textContent = RETENTION_DAYS;
 document.getElementById('trashDaysText').textContent = TRASH_DAYS;
+
+// 처리 순서 안내: 펼침 여부를 이 기기에 기억한다. 저장소를 못 쓰는 환경이면 기본(접힘)으로 둔다.
+(function(){
+  const d=document.getElementById('processGuide'); if(!d)return;
+  try{ if(localStorage.getItem('expense_process_open')==='1') d.open=true; }catch(e){}
+  d.addEventListener('toggle',()=>{ try{ localStorage.setItem('expense_process_open', d.open?'1':'0'); }catch(e){} });
+  document.getElementById('processRetentionDays').textContent = RETENTION_DAYS;
+})();
 init();
 
 // 오프라인 지원: 앱 셸을 캐싱해 신호가 약한 곳에서도 앱이 열리게 한다.
