@@ -8,7 +8,8 @@ if (window.location.protocol === 'file:') {
 /* ---- 무거운 라이브러리 지연 로드 ---- */
 // 초기 렌더/로그인 속도를 위해 head에서 제거하고, 실제 사용 시점에만 1회 로드한다.
 const CDN = {
-  xlsx: 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
+  // SheetJS 무료판은 셀 서식(굵게·색)을 쓰지 못해 같은 API에 서식만 더한 포크를 쓴다.
+  xlsx: 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js',
   tesseract: 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
   jszip: 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
   filesaver: 'https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js',
@@ -1685,7 +1686,7 @@ function buildMonthSheet(wb, ms, rows){
   // 회계일은 지출한 달의 말일이다. ERP 분개전표 화면처럼 표 위 머리 칸에 둔다.
   const [y, m] = ms.split('-').map(Number);
   const acctDate = `${ms}-${pad(new Date(y, m, 0).getDate())}`;
-  const aoa=[['회계일', acctDate], [], ['행번호','계정과목','비용구분','차변금액','대변금액','적요','귀속부서','활동센터']];
+  const aoa=[['회계일', acctDate, '⚠ ERP 회계일에 반드시 이 날짜를 입력하세요 (지출한 달의 말일)'], [], ['행번호','계정과목','비용구분','차변금액','대변금액','적요','귀속부서','활동센터']];
   sorted.forEach((e, i)=>{
     const dArr = e.date.split('-');
     const memoStr = `${dArr[0].slice(2)}.${dArr[1]}.${dArr[2]} ${e.memo||''}`.trim();
@@ -1695,6 +1696,10 @@ function buildMonthSheet(wb, ms, rows){
   // 미지급금(대변)도 ERP 업로드 양식에 맞춰 전표 행에 이어지는 행번호를 부여한다.
   aoa.push([String(sorted.length+1).padStart(4, '0'),'미지급금-(직원경비)','','',td,payableMemo(m,sorted),'','']);
   const ws=XLSX.utils.aoa_to_sheet(aoa);
+  // 회계일을 놓치지 않도록 머리 칸을 굵은 빨간 글씨 + 노란 배경으로 강조한다.
+  const warn={font:{bold:true, color:{rgb:'FFC00000'}}, fill:{patternType:'solid', fgColor:{rgb:'FFFFFF00'}}};
+  ['A1','B1','C1'].forEach(a=>{ ws[a].s=warn; });
+  ws['!merges']=[{s:{r:0,c:2}, e:{r:0,c:7}}];   // 확인 문구는 C1~H1을 합쳐 표 너비에 맞춘다
   ws['!cols']=[{wch:10},{wch:26},{wch:10},{wch:12},{wch:12},{wch:34},{wch:16},{wch:16}];
   XLSX.utils.book_append_sheet(wb, ws, ms);
 }
