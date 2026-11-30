@@ -260,6 +260,20 @@ test('분리된 app.js / styles.css가 올바른 타입으로 서빙된다', asy
   }
 });
 
+test('app.js와 styles.css는 network-first로 서빙된다', async () => {
+  // cache-first로 되돌아가면 배포해도 기존 방문자가 옛 버전에 갇힌다.
+  // URL이 /app.js로 고정이라 내용이 바뀌어도 캐시는 알 수 없기 때문이다(실제로 두 번 발생).
+  const sw = await (await fetch(BASE + '/sw.js')).text();
+  const list = sw.slice(sw.indexOf('const NETWORK_FIRST'), sw.indexOf(';', sw.indexOf('const NETWORK_FIRST')));
+  assert.match(list, /'\/app\.js'/, 'NETWORK_FIRST에 app.js가 없다');
+  assert.match(list, /'\/styles\.css'/, 'NETWORK_FIRST에 styles.css가 없다');
+  // 분기가 실제로 연결돼 있는지 (목록만 있고 안 쓰면 의미가 없다)
+  assert.match(sw, /NETWORK_FIRST\.includes\(url\.pathname\)[\s\S]{0,120}networkFirst\(event, req, url\.pathname\)/,
+    'NETWORK_FIRST 목록이 fetch 핸들러에 연결돼 있지 않다');
+  // 네트워크 실패 시 캐시 폴백이 남아 있어야 오프라인에서 앱이 뜬다
+  assert.match(sw, /fromNetwork\.catch\(\(\) => caches\.match\(cacheKey\)/, '오프라인 폴백이 없다');
+});
+
 test('서비스워커 셸에 app.js와 styles.css가 포함된다', async () => {
   // 빠지면 오프라인에서 껍데기만 뜨고 앱이 죽는다.
   const sw = await (await fetch(BASE + '/sw.js')).text();

@@ -3,7 +3,12 @@
    최소한 앱 셸은 네트워크 없이 떠야 하고, 게스트 모드는 IndexedDB라 그 상태로 입력까지 된다.
 
    캐시 이름을 바꾸면 이전 캐시는 activate에서 모두 삭제된다. */
-const CACHE = 'expense-shell-v4';
+const CACHE = 'expense-shell-v5';
+
+// 배포 즉시 반영돼야 하는 앱 코드. 아이콘과 달리 URL이 /app.js로 고정이라
+// 내용이 바뀌어도 캐시는 알 수 없다. cache-first로 두면 캐시 이름을 올릴 때까지
+// 기존 방문자가 옛 버전에 갇힌다(실제로 두 번 발생).
+const NETWORK_FIRST = ['/app.js', '/styles.css'];
 
 // 앱 셸. 이것만 있으면 오프라인에서 화면이 뜬다.
 // 무거운 라이브러리(xlsx/tesseract/jszip)는 외부 CDN에서 사용 시점에 지연 로드되므로 여기 없다.
@@ -35,6 +40,32 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+/* network-first: 네트워크를 먼저 보고 실패하면 캐시로 폴백한다.
+   waitUntil은 반드시 동기적으로 호출해야 한다. await 뒤에서 부르면 이벤트가
+   이미 비활성이라 InvalidStateError가 나고 셸 캐시가 갱신되지 않는다. */
+function networkFirst(event, req, cacheKey) {
+  const fromNetwork = fetch(req);
+
+  event.waitUntil(
+    fromNetwork
+      .then(res => {
+        if (!res.ok) return;
+        // 브라우저가 본문을 읽기 시작하면 clone()이 실패한다.
+        // caches.open()을 기다린 뒤 복제하면 늦으므로 여기서 즉시 복제해 둔다.
+        const copy = res.clone();
+        return caches.open(CACHE).then(c => c.put(cacheKey, copy));
+      })
+      .catch(() => {})
+  );
+
+  event.respondWith(
+    fromNetwork.catch(() => caches.match(cacheKey).then(cached => {
+      if (cached) return cached;
+      throw new Error(`오프라인이며 캐시된 ${cacheKey} 가 없습니다.`);
+    }))
+  );
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
 
@@ -50,30 +81,16 @@ self.addEventListener('fetch', (event) => {
   // API 응답은 캐시하지 않는다. 오래된 전표 목록을 보여주는 편이 못 보여주는 것보다 위험하다.
   if (url.pathname.startsWith('/api/')) return;
 
+  // HTML은 network-first. 캐시 키는 항상 '/'로 고정한다.
   if (req.mode === 'navigate') {
-    // HTML은 network-first. cache-first로 하면 배포해도 사용자가 옛 버전에 갇힌다.
-    // waitUntil은 반드시 동기적으로 호출해야 한다. await 뒤에서 부르면 이벤트가
-    // 이미 비활성이라 InvalidStateError가 나고 셸 캐시가 갱신되지 않는다.
-    const fromNetwork = fetch(req);
+    networkFirst(event, req, '/');
+    return;
+  }
 
-    event.waitUntil(
-      fromNetwork
-        .then(res => {
-          if (!res.ok) return;
-          // 브라우저가 본문을 읽기 시작하면 clone()이 실패한다.
-          // caches.open()을 기다린 뒤 복제하면 늦으므로 여기서 즉시 복제해 둔다.
-          const copy = res.clone();
-          return caches.open(CACHE).then(c => c.put('/', copy));
-        })
-        .catch(() => {})
-    );
-
-    event.respondWith(
-      fromNetwork.catch(() => caches.match('/').then(cached => {
-        if (cached) return cached;
-        throw new Error('오프라인이며 캐시된 앱 셸이 없습니다.');
-      }))
-    );
+  // 앱 코드도 network-first. 이래야 배포가 캐시 이름과 무관하게 즉시 반영된다.
+  // 내용이 그대로면 서버가 304로 답해 본문을 다시 보내지 않는다.
+  if (NETWORK_FIRST.includes(url.pathname)) {
+    networkFirst(event, req, url.pathname);
     return;
   }
 
