@@ -332,6 +332,18 @@ test('일괄 스캔에서 계정을 못 정하면 미지급금이 아니라 직�
   assert.match(js, /e\.account === NEEDS_ACCOUNT[\s\S]{0,200}showConfirm/, '내보내기 전 확인이 없다');
 });
 
+test('밤 11시부터 새벽 6시 전까지가 야근 시간대다', async () => {
+  // 택시 영수증의 결제 시각으로 야근교통비를 고른다(가이드: 오후 11시 이후 퇴근 택시비).
+  const js = await (await fetch(BASE + '/app.js')).text();
+  const start = js.indexOf('const LATE_NIGHT_FROM');
+  const end = js.indexOf('\n\n', start);
+  assert.ok(start > 0, 'LATE_NIGHT_FROM을 찾지 못했다');
+  const isLateNightTime = new Function(js.slice(start, end) + '; return isLateNightTime;')();
+  const cases = [['22:59', false], ['23:00', true], ['23:41', true], ['00:00', true], ['01:12', true],
+                 ['05:59', true], ['06:00', false], ['14:05', false], ['', false], [undefined, false]];
+  for (const [t, expected] of cases) assert.equal(isLateNightTime(t), expected, `시각 ${t}`);
+});
+
 test('서비스워커가 자바스크립트로 서빙된다', async () => {
   const res = await fetch(BASE + '/sw.js');
   assert.equal(res.status, 200);

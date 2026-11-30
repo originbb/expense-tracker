@@ -153,6 +153,11 @@ const ACCOUNT_RULES=[
   [/숙박|일비|출장비|제주|항공/, '(판)여비교통비-(국내출장비)'],
   [/택시|ktx|srt|기차|버스|지하철|교통|외근|미팅/i, '(판)여비교통비-(시내교통비)']
 ];
+// 야근 택시 시간대. 가이드 기준 '오후 11시 이후'이고, 자정을 넘긴 퇴근도 포함하도록 새벽 6시 전까지 본다.
+// 6시 이후 이른 아침 택시(출근·공항)는 야근이 아니다.
+const LATE_NIGHT_FROM=23, LATE_NIGHT_UNTIL=6;
+const isLateNightTime=t=>{ const h=Number(String(t||'').split(':')[0]); return /^\d{1,2}:\d{2}$/.test(String(t||'')) && (h>=LATE_NIGHT_FROM || h<LATE_NIGHT_UNTIL); };
+
 function accountFromMemo(memo){
   const text=String(memo||'');
   const hit=ACCOUNT_RULES.find(([re])=>re.test(text));
@@ -1173,6 +1178,22 @@ function parseReceipt(text){
   if(!result.date){ for(const l of lines){ const m=l.match(dateRe); if(m){ result.date=normDate(m); break; } } }
   if(!result.date)result.date=ymd(new Date());
 
+  // ---- 시각: 야근 택시 판별용. 날짜가 적힌 줄(승인·거래 일시)의 시각을 먼저 쓴다. ----
+  // 아무 줄의 시:분이나 집으면 '영업시간 10:00~22:00' 같은 숫자를 결제 시각으로 오인한다.
+  const timeRe=/(오전|오후|AM|PM)?\s*(?<!\d)([01]?\d|2[0-3])\s*:\s*([0-5]\d)(?!\d)/i;
+  const toHHMM=m=>{
+    let h=Number(m[2]); const ap=(m[1]||'').toUpperCase();
+    if((ap==='오후'||ap==='PM') && h<12) h+=12;
+    if((ap==='오전'||ap==='AM') && h===12) h=0;
+    return `${pad(h)}:${m[3]}`;
+  };
+  result.time='';
+  const timeLines=[
+    ...lines.filter(l=>dateRe.test(l)),
+    ...lines.filter(l=>/(승\s*인|거\s*래|결\s*제|일\s*시|시\s*각)/.test(l) && !/영\s*업/.test(l))
+  ];
+  for(const l of timeLines){ const m=l.replace(dateRe,' ').match(timeRe); if(m){ result.time=toHHMM(m); break; } }
+
   // ---- 금액: '천단위 구분(콤마/점)이 있는 숫자(16,900·16.900)'를 핵심 신호로. OCR이 '원'을 '뭔/8'로 깨먹어도 인식 ----
   const strongKw=/(합\s*계|총\s*액|총\s*[가-힣]*\s*금\s*액|결\s*제\s*금\s*액|승\s*인\s*금\s*액|판\s*매\s*금\s*액|거\s*래\s*금\s*액|청\s*구\s*금\s*액|금\s*액)/;
   const excludeKw=/(받\s*은|거\s*스\s*름|현\s*금\s*받|면\s*세|부\s*가\s*세|공\s*급\s*가|포\s*인\s*트|할\s*인)/; // 합계가 아닌 보조 금액
@@ -1268,9 +1289,16 @@ function parseReceipt(text){
     categoryKeyword = '기차비';
     memoOverride = '기차비';
   } else if(/택시|taxi|카카오티|카카오t|카카오모빌리티|티머니|tmoney|운수|진모빌리티|우티|uti|타다|tada/.test(fullText)) {
-    result.account = '(판)여비교통비-(시내교통비)';
-    categoryKeyword = '택시비';
-    memoOverride = '택시비';
+    if(isLateNightTime(result.time)) {
+      // 밤 11시 ~ 새벽 6시 전 택시는 야근교통비 (가이드: 오후 11시 이후 퇴근 택시비)
+      result.account = '(판)여비교통비-(야근교통비)';
+      categoryKeyword = '야근 택시비';
+      memoOverride = '야근 택시비';
+    } else {
+      result.account = '(판)여비교통비-(시내교통비)';
+      categoryKeyword = '택시비';
+      memoOverride = '택시비';
+    }
   } else if(/하이패스|톨게이트|통행료|한국도로공사|도로공사/.test(fullText)) {
     result.account = '(판)여비교통비-(통행료)';
     categoryKeyword = '통행료';
@@ -1313,7 +1341,8 @@ function parseReceipt(text){
   const taxiKw=/택시|카카오택시|카카오\s*t|카카오모빌리티|이동의\s*즐거움|티머니|tmoney|진모빌리티|우티|uti|타다|tada/i;
   if(taxiKw.test(text) || taxiKw.test(result.vendor)) {
     result.vendor = '택시';
-    result.memo = '택시비';
+    // 야근 시간대로 분류된 택시는 적요도 그대로 둔다(덮어쓰면 '야근'이 사라진다)
+    result.memo = result.account === '(판)여비교통비-(야근교통비)' ? '야근 택시비' : '택시비';
   }
 
   return result;
