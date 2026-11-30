@@ -282,6 +282,56 @@ test('서비스워커 셸에 app.js와 styles.css가 포함된다', async () => 
   assert.match(shell, /'\/styles\.css'/, 'SHELL에 styles.css가 없다');
 });
 
+test('적요 키워드로 계정과목을 우선순위대로 고른다', async () => {
+  // 회사 계정과목표의 키워드는 서로 겹친다(택시는 국내출장·해외출장·시내·야근에 모두 있음).
+  // 규칙 순서가 바뀌면 '야근 택시'가 시내교통비로 가는 식으로 조용히 틀어진다.
+  const js = await (await fetch(BASE + '/app.js')).text();
+  const start = js.indexOf('const ACCOUNT_RULES=');
+  const end = js.indexOf('// 출장비 전표:', start);
+  assert.ok(start > 0 && end > start, 'ACCOUNT_RULES 블록을 찾지 못했다');
+  const accountFromMemo = new Function(js.slice(start, end) + '; return accountFromMemo;')();
+
+  const cases = [
+    ['야근 택시비',        '(판)여비교통비-(야근교통비)'],   // 택시보다 야근이 우선
+    ['해외 출장 항공권',    '(판)여비교통비-(해외출장비)'],   // 항공보다 해외가 우선
+    ['제주 항공',          '(판)여비교통비-(국내출장비)'],
+    ['부산 출장비 숙박',    '(판)여비교통비-(국내출장비)'],
+    ['영월 출장 택시비',    '(판)여비교통비-(시내교통비)'],   // '출장'만으로는 국내출장비가 아니다(당일 외근)
+    ['하이패스',           '(판)여비교통비-(통행료)'],
+    ['외근 주차',          '(판)여비교통비-(주차료)'],       // 외근보다 주차가 우선
+    ['주유',              '(판)여비교통비-(유류대)'],
+    ['AI 컨퍼런스 참가비',  null],                          // 교육훈련비는 이 앱 대상이 아니다
+    ['KTX',              '(판)여비교통비-(시내교통비)'],
+    ['점심 식대',          null],                          // 식대·접대는 이 앱 대상이 아니다
+    ['야근 식대',          null],                          // 야근에 걸려 야근교통비가 되면 안 된다
+    ['제주 출장 식대',      null],                          // 출장 중 식대도 청구 불가(일비에 포함)
+    ['거래처 접대',        null],
+    ['거래처 미팅 택시',    '(판)여비교통비-(시내교통비)'],   // '거래처'만으로 접대비가 되면 안 된다
+    ['저녁 야근 택시',      '(판)여비교통비-(야근교통비)'],   // '저녁'만으로 식대가 되면 안 된다
+    ['점심',              null]                           // 애매하면 고르지 않는다
+  ];
+  for (const [memo, expected] of cases) {
+    assert.equal(accountFromMemo(memo), expected, `'${memo}'`);
+  }
+
+  // 규칙이 가리키는 계정과목이 실제 선택지(ACCOUNT_GUIDE)에 있어야 한다. 오타가 나면 빈칸이 된다.
+  const targets = [...js.slice(start, end).matchAll(/'(\(판\)[^']+)'/g)].map(m => m[1]);
+  for (const t of new Set(targets)) {
+    assert.ok(js.includes(`account:'${t}'`), `규칙의 계정과목이 선택지에 없다: ${t}`);
+  }
+});
+
+test('일괄 스캔에서 계정을 못 정하면 미지급금이 아니라 직접 입력 필요로 저장한다', async () => {
+  // 미지급금은 대변 계정이라 차변 행에 들어가면 ERP 전표가 틀어진다. 예전에 이렇게 조용히 저장됐다.
+  const js = await (await fetch(BASE + '/app.js')).text();
+  const line = (js.match(/account: r\.account \|\| [^\n]+/) || [''])[0];
+  assert.ok(line, '일괄 스캔 저장 코드를 찾지 못했다');
+  assert.ok(!/PAYABLE_ACCOUNT|미지급금/.test(line), `대체값이 미지급금이다: ${line}`);
+  assert.match(line, /NEEDS_ACCOUNT/);
+  // 표식이 그대로 ERP 엑셀로 나가지 않도록 내보내기 전에 확인한다
+  assert.match(js, /e\.account === NEEDS_ACCOUNT[\s\S]{0,200}showConfirm/, '내보내기 전 확인이 없다');
+});
+
 test('서비스워커가 자바스크립트로 서빙된다', async () => {
   const res = await fetch(BASE + '/sw.js');
   assert.equal(res.status, 200);

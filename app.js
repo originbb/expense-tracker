@@ -68,16 +68,103 @@ const pad=n=>String(n).padStart(2,'0');
 const escapeHtml=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ymd=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 
-// 첨부 이미지 기준 자동추천 옵션
-const ACCOUNTS=['(판)여비교통비-(시내교통비)','(판)여비교통비-(국내출장비)','미지급금-(직원경비)','(판)복리후생비','(판)소모품비','(판)지급수수료','(판)광고선전비','(판)접대비'];
-// 사용처가 비어있을 때 다운로드 파일명에 쓸 계정과목 → 라벨 매핑
-const ACCOUNT_LABEL={'(판)여비교통비-(시내교통비)':'교통비','(판)여비교통비-(국내출장비)':'숙박비','(판)복리후생비':'식대','(판)소모품비':'소모품','(판)지급수수료':'수수료','(판)광고선전비':'광고선전비','(판)접대비':'접대비','미지급금-(직원경비)':'직원경비'};
+// 계정과목 안내표. 회사 계정과목표 + 경비 전표 작성 가이드(개인카드 기준)에서 옮겼다.
+// 이 앱은 개인카드로 결제하고 돌려받는 경비(상대계정 미지급금-직원경비)만 다룬다.
+// 법인카드 사용분은 상대계정이 달라 여기서 전표를 만들지 않는다.
+//   label: 미지급금 적요·다운로드 파일명에 쓰는 짧은 이름
+//   desc/notes/proof: 입력 폼과 안내창에 그대로 보여준다 (notes는 가이드의 ※ 주의사항)
+//   keywords: 안내창 검색용. 자동 선택 규칙은 아래 ACCOUNT_RULES에 따로 둔다.
+//   proof를 비워두면 증빙 줄을 표시하지 않는다(받은 자료에 개인카드 기준 증빙이 없는 계정).
+const PROOF_TAXI='교통비 사용액 영수증(신용카드 매출전표, 현금영수증 등 결제내역), 교통비(택시비) 정산 신청서 기안문 · HR팀 합의 결재 필요';
+const PROOF_TRIP='교통비 사용액 영수증(신용카드 매출전표, 현금영수증 등 결제내역), Konabase 출장신청서 기안문 · HR팀 합의 결재 필요';
+const PROOF_CAR='교통비 사용액 영수증(신용카드 매출전표, 현금영수증 등 결제내역), Konabase 자차사용비용정산내역서 기안문 · HR팀 합의 결재 필요';
+const NOTE_TRIP_ONLY='여비교통비로는 교통비(KTX, 택시), 숙박비, 일비(1박당 25,000원)만 청구할 수 있습니다. 식대는 일비에 포함되어 청구할 수 없습니다.';
+const NOTE_TRIP_LODGING='숙박비 청구 시 적요에 해당 인원을 상세히 적어야 합니다. 일비가 숙박 기준 1박당 지급되므로 숙박비와 일비 청구 내역이 맞지 않으면 반려됩니다.';
+const NOTE_SALES_CAR='국내 영업직군 중 유류대 지원을 받는 분은 시내교통비·유류대를 청구할 수 없습니다. 단, 수도권을 벗어난 시내교통비는 청구할 수 있으며 Konabase 교통비 정산 신청서 기안문 사유에 구체적인 외근지를 적어야 합니다.';
+
+const ACCOUNT_GUIDE=[
+  { account:'(판)여비교통비-(시내교통비)', label:'교통비',
+    desc:'당일 외근 경비(택시, 대중교통 등의 교통비)',
+    notes:[NOTE_SALES_CAR],
+    keywords:['외근','택시','KTX','미팅'],
+    proof:PROOF_TAXI },
+  { account:'(판)여비교통비-(야근교통비)', label:'야근교통비',
+    desc:'야근·연장근로 후 퇴근 택시비 (오후 11시 이후)',
+    notes:[],
+    keywords:['야근','연장근로','연장근무','택시','교통비'],
+    proof:PROOF_TAXI },
+  { account:'(판)여비교통비-(국내출장비)', label:'숙박비',
+    desc:'1박 이상의 국내 출장 경비(KTX, 택시, 숙박비, 일비)',
+    notes:[NOTE_TRIP_ONLY, NOTE_TRIP_LODGING],
+    keywords:['국내 출장','일비','숙박','KTX','택시','미팅','제주','항공'],
+    proof:PROOF_TRIP },
+  { account:'(판)여비교통비-(해외출장비)', label:'해외출장비',
+    desc:'국외 출장 경비(숙박비, 일비, 항공권, 택시 등 교통비)',
+    notes:[NOTE_TRIP_ONLY, NOTE_TRIP_LODGING],
+    keywords:['해외','항공','출장'],
+    proof:PROOF_TRIP+', 항공권 인보이스' },
+  { account:'(판)여비교통비-(유류대)', label:'유류대',
+    desc:'당일 외근 시 자차 사용 유류대',
+    notes:[NOTE_SALES_CAR],
+    keywords:['주유','유류','자차'],
+    proof:PROOF_CAR },
+  { account:'(판)여비교통비-(통행료)', label:'통행료',
+    desc:'당일 외근 시 자차 및 회사차량 통행료',
+    notes:[],
+    keywords:['톨비','통행료','하이패스','자차'],
+    proof:PROOF_CAR },
+  { account:'(판)여비교통비-(주차료)', label:'주차료',
+    desc:'당일 외근 시 자차 및 회사차량 주차료',
+    notes:[],
+    keywords:['주차','외근','자차'],
+    proof:PROOF_CAR }
+];
+const PAYABLE_ACCOUNT='미지급금-(직원경비)';
+// 계정과목을 사용자가 직접 적어야 하는 전표의 표식. 식당 영수증처럼 목록에 맞는 계정이 없거나
+// 일괄 스캔에서 계정을 못 정했을 때 쓴다. 서버가 빈 계정과목을 받지 않아 빈칸 대신 이 문자열을 저장한다.
+// 예전에는 미지급금으로 대신 저장했는데, 대변 계정이 차변 행에 들어가 ERP 전표가 틀어졌다.
+const NEEDS_ACCOUNT='(계정과목 직접 입력 필요)';
+const ACCOUNTS=[...ACCOUNT_GUIDE.map(g=>g.account), PAYABLE_ACCOUNT];
+
+// 선택지에서는 뺐지만 기존 전표에 남아 있을 수 있는 계정과목.
+// 라벨을 남겨둬야 예전 달의 미지급금 적요·파일명이 '(판)복리후생비' 같은 원문으로 깨지지 않는다.
+const LEGACY_ACCOUNT_LABEL={'(판)복리후생비':'식대','(판)접대비':'접대비','(판)교육훈련비-(사외교육)':'교육비','(판)소모품비':'소모품','(판)지급수수료':'수수료','(판)광고선전비':'광고선전비'};
+
+// 사용처가 비어있을 때 다운로드 파일명·미지급금 적요에 쓸 계정과목 → 라벨 매핑
+const ACCOUNT_LABEL={
+  ...Object.fromEntries(ACCOUNT_GUIDE.map(g=>[g.account,g.label])),
+  [PAYABLE_ACCOUNT]:'직원경비',
+  ...LEGACY_ACCOUNT_LABEL
+};
+
+// 적요 키워드 → 계정과목. 위에서부터 먼저 맞는 규칙이 이긴다.
+// 표의 키워드가 서로 겹치므로(택시는 국내출장·해외출장·시내·야근에 모두 있음) 구체적인 것을 앞에 둔다.
+// '출장'이 아니라 '출장비'를 쓰는 이유: 당일 외근도 흔히 '출장'이라 부르는데, 표 기준으로 그건 시내교통비다.
+// 첫 규칙은 계정 대신 null이다. 이 앱은 식대·접대를 청구하지 않는데, 이 규칙이 없으면
+// "야근 식대"가 야근에 걸려 야근교통비로 자동 선택된다. 먹은 것이면 아무것도 고르지 않는다.
+// ('점심'·'저녁'만으로는 막지 않는다. "저녁 야근 택시"처럼 교통비 적요에도 흔히 들어간다.)
+const ACCOUNT_RULES=[
+  [/식대|식사|회식|커피|간식|접대/, null],
+  [/야근|연장근무|연장근로/, '(판)여비교통비-(야근교통비)'],
+  [/해외/, '(판)여비교통비-(해외출장비)'],
+  [/하이패스|톨비|통행료|톨게이트/, '(판)여비교통비-(통행료)'],
+  [/주차/, '(판)여비교통비-(주차료)'],
+  [/주유|유류|기름값/, '(판)여비교통비-(유류대)'],
+  [/숙박|일비|출장비|제주|항공/, '(판)여비교통비-(국내출장비)'],
+  [/택시|ktx|srt|기차|버스|지하철|교통|외근|미팅/i, '(판)여비교통비-(시내교통비)']
+];
+function accountFromMemo(memo){
+  const text=String(memo||'');
+  const hit=ACCOUNT_RULES.find(([re])=>re.test(text));
+  return hit?hit[1]:null;
+}
 
 // 출장비 전표: 거래처는 회사(코나아이)로 고정하고 증빙란은 비워둔다.
-const TRIP_ACCOUNT='(판)여비교통비-(국내출장비)';
+// 해외출장비도 같은 출장신청서 기안을 거치는 출장 경비라 함께 취급한다.
+const TRIP_ACCOUNTS=['(판)여비교통비-(국내출장비)','(판)여비교통비-(해외출장비)'];
 const COMPANY_VENDOR='코나아이';
 const PROOF_PERSONAL_CARD='지출증빙_개인카드';
-const isTripExpense=e=>e.account===TRIP_ACCOUNT||String(e.memo||'').includes('출장비');
+const isTripExpense=e=>TRIP_ACCOUNTS.includes(e.account)||String(e.memo||'').includes('출장비');
 
 // 미지급금 적요: 해당 월의 경비 종류를 나열한다. 예) "9월 출장, 교통비 경비"
 function payableMemo(month,rows){
@@ -173,23 +260,140 @@ function fillSelect(el,arr,blank){
   el.innerHTML=(blank?`<option value="">${blank}</option>`:'')+arr.map(a=>`<option>${a}</option>`).join('');
 }
 fillSelect(document.getElementById('fAccount'),ACCOUNTS);
+// 목록에 없는 계정과목(식대 등)은 직접 적는다. 값은 텍스트 칸에서 읽는다.
+const CUSTOM_ACCOUNT='__custom__';
+document.getElementById('fAccount').insertAdjacentHTML('beforeend',`<option value="${CUSTOM_ACCOUNT}">직접 입력…</option>`);
 
-// 적요 키워드 → 계정과목 자동추천
-const CITY_KW=['교통','택시','기차','버스'];
-const TRIP_KW=['숙박','출장비'];
-function suggestAccount(){
-  const memo=document.getElementById('fMemo').value;
-  const tag=document.getElementById('autoTag');
-  let acc=null;
-  if(TRIP_KW.some(k=>memo.includes(k)))acc='(판)여비교통비-(국내출장비)';
-  else if(CITY_KW.some(k=>memo.includes(k)))acc='(판)여비교통비-(시내교통비)';
-  if(acc){
-    document.getElementById('fAccount').value=acc;
-    tag.textContent='· 자동 선택됨';
-    setTimeout(()=>{tag.textContent='';},1500);
+/* ---- 계정과목 선택 도우미 ---- */
+// 사용자가 계정과목을 직접 고른 뒤에는 적요를 고쳐도 자동 선택이 덮어쓰지 않는다.
+// 규칙이 늘어나 '택시' 같은 흔한 단어가 많이 걸리므로, 이게 없으면 직접 고른 값이 계속 바뀐다.
+let accountTouched=false;
+
+// 계정과목 값을 바꾸는 유일한 경로. 선택지에 없는 계정(예전 복리후생비, 직접 입력한 값 등)은
+// '직접 입력'으로 열고 텍스트 칸에 값을 넣어 보존한다. 그냥 넣으면 빈칸이 되어 수정 저장이 막힌다.
+function setAccountValue(acc){
+  const sel=document.getElementById('fAccount');
+  const custom=document.getElementById('fAccountCustom');
+  if(acc && !ACCOUNTS.includes(acc)){
+    sel.value=CUSTOM_ACCOUNT;
+    custom.value = acc===NEEDS_ACCOUNT ? '' : acc;
+  } else {
+    custom.value='';
+    if(acc) sel.value=acc;
+    else sel.selectedIndex=-1;   // 모르면 비워둔다. 직전 값이 남으면 엉뚱한 계정으로 저장된다.
   }
+  syncCustomAccount();
+  renderAccountHint();
+}
+// 목록에 표시할 계정과목. 입력이 필요한 전표는 빨간 글씨로 눈에 띄게 한다.
+function accountCell(acc){
+  return acc===NEEDS_ACCOUNT ? `<span class="needs-account">${escapeHtml(acc)}</span>` : escapeHtml(acc);
+}
+// 저장할 계정과목. '직접 입력'이면 텍스트 칸의 값이다.
+function getAccountValue(){
+  const v=document.getElementById('fAccount').value;
+  return v===CUSTOM_ACCOUNT ? document.getElementById('fAccountCustom').value.trim() : v;
+}
+function syncCustomAccount(){
+  const isCustom=document.getElementById('fAccount').value===CUSTOM_ACCOUNT;
+  document.getElementById('fAccountCustom').hidden=!isCustom;
+}
+
+// 선택한 계정과목의 설명·주의사항·필요 증빙을 바로 아래에 보여준다.
+function renderAccountHint(){
+  const el=document.getElementById('accountHint');
+  if(!el)return;
+  const v=document.getElementById('fAccount').value;
+  if(v===CUSTOM_ACCOUNT){
+    el.hidden=false;
+    el.innerHTML='<div class="ah-desc">목록에 없는 계정과목을 직접 적습니다.</div>';
+    return;
+  }
+  const g=ACCOUNT_GUIDE.find(x=>x.account===v);
+  if(!g){ el.innerHTML=''; el.hidden=true; return; }
+  el.hidden=false;
+  el.innerHTML=`<div class="ah-desc">${escapeHtml(g.desc)}</div>`
+    +g.notes.map(n=>`<div class="ah-note">⚠ ${escapeHtml(n)}</div>`).join('')
+    +(g.proof?`<div class="ah-proof">📎 필요 증빙(개인카드): ${escapeHtml(g.proof)}</div>`:'');
+}
+
+function suggestAccount(){
+  if(accountTouched)return;
+  const acc=accountFromMemo(document.getElementById('fMemo').value);
+  if(!acc)return;
+  setAccountValue(acc);
+  const tag=document.getElementById('autoTag');
+  tag.textContent='· 자동 선택됨';
+  setTimeout(()=>{tag.textContent='';},1500);
 }
 document.getElementById('fMemo').addEventListener('input',suggestAccount);
+document.getElementById('fAccount').addEventListener('change',()=>{
+  accountTouched=true;          // change 이벤트는 사용자 조작에서만 발생한다(코드로 value를 바꾸면 안 뜸)
+  syncCustomAccount();
+  renderAccountHint();
+  if(document.getElementById('fAccount').value===CUSTOM_ACCOUNT) document.getElementById('fAccountCustom').focus();
+});
+document.getElementById('fAccountCustom').addEventListener('input',()=>{
+  accountTouched=true;
+  document.getElementById('fAccount').closest('.field').classList.remove('invalid');
+});
+
+/* ---- 계정과목 안내창 ("?" 버튼) ---- */
+// 무엇에 썼는지 입력하면 관련도 순으로 보여준다. 단어 하나라도 맞으면 보여주고,
+// 많이 맞을수록 위로 올린다. "야근 택시"면 야근교통비가 맨 위, 택시만 맞는 것들이 아래로.
+function scoreAccountGuide(g, query){
+  const tokens=String(query||'').toLowerCase().split(/\s+/).filter(Boolean);
+  if(tokens.length===0)return 1;
+  const hay=[g.account,g.label,g.desc,g.notes.join(' '),g.keywords.join(' ')].join(' ').toLowerCase();
+  let score=tokens.filter(t=>hay.includes(t)).length;
+  // 자동 선택 규칙과 같은 판단이 나오면 가장 위로 올린다.
+  if(score>0 && accountFromMemo(query)===g.account) score+=10;
+  return score;
+}
+
+function renderAccountGuide(){
+  const q=document.getElementById('accountGuideSearch').value.trim();
+  const current=document.getElementById('fAccount').value;
+  const list=ACCOUNT_GUIDE
+    .map((g,i)=>({g,i,score:scoreAccountGuide(g,q)}))
+    .filter(x=>x.score>0)
+    .sort((a,b)=>b.score-a.score||a.i-b.i);
+  const box=document.getElementById('accountGuideList');
+  if(list.length===0){
+    box.innerHTML=`<div class="ag-empty">맞는 계정과목이 없습니다. 다른 단어로 찾아보시거나 아래 전체 목록에서 골라주세요.</div>`;
+    return;
+  }
+  box.innerHTML=list.map(({g})=>`
+    <button type="button" class="ag-item${g.account===current?' is-current':''}" data-acc="${escapeHtml(g.account)}">
+      <div class="ag-name">${escapeHtml(g.account)}${g.account===current?' <span class="ag-badge">선택됨</span>':''}</div>
+      <div class="ag-desc">${escapeHtml(g.desc)}</div>
+      ${g.notes.map(n=>`<div class="ag-note">⚠ ${escapeHtml(n)}</div>`).join('')}
+      ${g.proof?`<div class="ag-proof">📎 ${escapeHtml(g.proof)}</div>`:''}
+    </button>`).join('');
+  box.querySelectorAll('[data-acc]').forEach(b=>b.onclick=()=>{
+    setAccountValue(b.dataset.acc);
+    accountTouched=true;
+    closeAccountGuide();
+  });
+}
+
+function openAccountGuide(){
+  // 적요에 이미 쓴 내용이 있으면 그걸로 바로 찾아준다.
+  const search=document.getElementById('accountGuideSearch');
+  search.value=document.getElementById('fMemo').value.trim();
+  renderAccountGuide();
+  document.getElementById('accountGuideOverlay').classList.add('open');
+  setTimeout(()=>search.focus(),60);
+}
+function closeAccountGuide(){
+  document.getElementById('accountGuideOverlay').classList.remove('open');
+}
+document.getElementById('accountHelpBtn').onclick=openAccountGuide;
+document.getElementById('accountGuideClose').onclick=closeAccountGuide;
+document.getElementById('accountGuideSearch').addEventListener('input',renderAccountGuide);
+document.getElementById('accountGuideOverlay').addEventListener('click',e=>{
+  if(e.target.id==='accountGuideOverlay')closeAccountGuide();
+});
 
 // 금액 입력 천단위 콤마 자동 생성
 const fDebitEl=document.getElementById('fDebit');
@@ -335,7 +539,7 @@ function renderList(){
       return `
       <tr class="row erp-row" data-id="${e.id}" style="cursor: pointer;">
         <td class="muted">${String(i+1).padStart(4, '0')}</td>
-        <td>${escapeHtml(e.account)}</td>
+        <td>${accountCell(e.account)}</td>
         <td class="r debit">${e.debit?won(e.debit):'<span class="muted">0</span>'}</td>
         <td class="r credit">${e.credit?won(e.credit):'<span class="muted">0</span>'}</td>
         <td style="white-space:normal" class="muted">${escapeHtml(memoStr)}</td>
@@ -752,7 +956,7 @@ function renderDayModal(){
   list.innerHTML=rows.map(e=>`
     <div class="dayrow">
       <div class="info">
-        <div class="acc">${escapeHtml(e.account)}</div>
+        <div class="acc">${accountCell(e.account)}</div>
         <div class="memo">${escapeHtml(e.memo||'')}${e.vendor?` · ${escapeHtml(e.vendor)}`:''}</div>
       </div>
       <div class="amt2">${won(e.debit)}</div>
@@ -780,7 +984,8 @@ function startEdit(id){
   const e=entries.find(x=>x.id==id);if(!e)return;
   editingId=id;
   document.getElementById('fDate').value=e.date;
-  document.getElementById('fAccount').value=e.account;
+  setAccountValue(e.account);
+  accountTouched=true;   // 이미 저장된 전표의 계정과목은 적요를 고쳐도 바꾸지 않는다
   document.getElementById('fDebit').value=e.debit?Number(e.debit).toLocaleString('ko-KR'):'';
   document.getElementById('fMemo').value=e.memo||'';
   document.getElementById('fVendor').value=e.vendor||'';
@@ -795,8 +1000,14 @@ function clearErrors(){
 }
 
 function resetForm(){
+  // 수정하던 전표의 '직접 입력' 값(예: 예전 복리후생비)이 새 전표에 남지 않게 지운다.
+  // 새 전표에서 직접 입력한 값은 '추가 후 계속'으로 이어 쓸 수 있게 그대로 둔다.
+  const wasEditing=editingId!=null;
   editingId=null;
+  accountTouched=false;
   ['fDebit','fMemo','fVendor'].forEach(id=>document.getElementById(id).value='');
+  if(wasEditing && document.getElementById('fAccount').value===CUSTOM_ACCOUNT) setAccountValue(ACCOUNTS[0]);
+  renderAccountHint();
   clearErrors();
   document.getElementById('addTitle').textContent='새 전표 추가';
   document.getElementById('addBtn').textContent='전표 추가';
@@ -807,7 +1018,7 @@ function resetForm(){
 async function submitEntry(){
   clearErrors();
   const date=document.getElementById('fDate').value;
-  const account=document.getElementById('fAccount').value;
+  const account=getAccountValue();
   const debit=numVal(document.getElementById('fDebit'));
   const memo=document.getElementById('fMemo').value.trim();
 
@@ -1060,11 +1271,24 @@ function parseReceipt(text){
     result.account = '(판)여비교통비-(시내교통비)';
     categoryKeyword = '택시비';
     memoOverride = '택시비';
-  } else if(/버스|지하철|교통|주유|충전/.test(fullText)) {
+  } else if(/하이패스|톨게이트|통행료|한국도로공사|도로공사/.test(fullText)) {
+    result.account = '(판)여비교통비-(통행료)';
+    categoryKeyword = '통행료';
+    memoOverride = '통행료';
+  } else if(/주차/.test(fullText)) {
+    result.account = '(판)여비교통비-(주차료)';
+    categoryKeyword = '주차료';
+    memoOverride = '주차료';
+  } else if(/주유|칼텍스|오일뱅크|s-oil|에쓰오일|sk에너지|알뜰주유/.test(fullText)) {
+    result.account = '(판)여비교통비-(유류대)';
+    categoryKeyword = '유류대';
+    memoOverride = '유류대';
+  } else if(/버스|지하철|교통|충전/.test(fullText)) {
     result.account = '(판)여비교통비-(시내교통비)';
     categoryKeyword = '교통비';
   } else if(/식당|음식|구내식당|커피|카페|coffee|cafe|베이커리|레스토랑|한식|중식|일식|분식|치킨|피자|식비|외식/.test(fullText)) {
-    result.account = '(판)복리후생비';
+    // 목록에 식대 계정이 없으므로 '직접 입력'으로 열어 사용자가 계정과목을 적게 한다.
+    result.account = NEEDS_ACCOUNT;
     categoryKeyword = '식대';
   }
 
@@ -1466,9 +1690,11 @@ async function runReceiptScan(files){
         document.getElementById('fMemo').value=r.memo || '';
         document.getElementById('fVendor').value=r.vendor;
         if(r.account) {
-          document.getElementById('fAccount').value=r.account;
-        } else {
-          suggestAccount();
+          setAccountValue(r.account);
+          if(r.account===NEEDS_ACCOUNT) setTimeout(()=>document.getElementById('fAccountCustom').focus(),80);
+        } else if(!accountTouched) {
+          // 직전에 쓰던 계정이 그대로 남으면 식당 영수증이 교통비로 저장되는 식의 오분류가 생긴다.
+          setAccountValue(accountFromMemo(r.memo));
         }
         
         const addHint=document.getElementById('addHint');
@@ -1478,7 +1704,7 @@ async function runReceiptScan(files){
       } else {
         const item = {
           date: r.date,
-          account: r.account || '미지급금-(직원경비)',
+          account: r.account || accountFromMemo(r.memo) || NEEDS_ACCOUNT,
           debit: r.amount || 0,
           credit: 0,
           memo: r.memo || '',
@@ -1642,6 +1868,7 @@ document.addEventListener('keydown',e=>{
   if(e.key!=='Escape')return;
   if(document.getElementById('receiptZoomOverlay').classList.contains('open')){window.closeZoom();return;}
   if(document.getElementById('confirmOverlay').classList.contains('open')){closeConfirm();return;}
+  if(document.getElementById('accountGuideOverlay').classList.contains('open')){closeAccountGuide();return;}
   if(document.getElementById('overlay').classList.contains('open')){closeModal();return;}
   if(document.getElementById('dayOverlay').classList.contains('open')){closeDayModal();return;}
   if(document.getElementById('authOverlay').classList.contains('open')){closeAuthModal();return;}
@@ -1708,6 +1935,8 @@ const exportBtn = document.getElementById('exportBtn');
 exportBtn.onclick = async () => {
   const rows = filtered();
   if(rows.length === 0){ await showAlert('해당 월에 내보낼 전표가 없습니다.'); return; }
+  const missing = rows.filter(e => e.account === NEEDS_ACCOUNT).length;
+  if(missing > 0 && !await showConfirm(`계정과목을 입력하지 않은 전표가 ${missing}건 있습니다. 이대로 내보내면 엑셀의 계정과목 칸에 '(계정과목 직접 입력 필요)'가 그대로 들어갑니다. 그래도 내보낼까요?`, { okText: '그래도 내보내기' })) return;
 
   const origHtml = exportBtn.innerHTML;
   exportBtn.disabled = true;
