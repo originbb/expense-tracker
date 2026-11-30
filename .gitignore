@@ -7,3 +7,8 @@ node_modules
 *.db
 *.log
 test-api.db*
+
+# 앱에서 내려받은 내보내기 산출물 (전표_YYYY-MM.zip, 미리보기_*.xlsx 등)
+# 레포에 커밋할 xlsx/zip은 없다.
+*.xlsx
+*.zip
