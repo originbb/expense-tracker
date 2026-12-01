@@ -216,6 +216,15 @@ const COMPANY_VENDOR='코나아이';
 const PAYABLE_BRANCH='서울_코나아이';
 const PROOF_PERSONAL_CARD='지출증빙_개인카드';
 const isTripExpense=e=>TRIP_ACCOUNTS.includes(e.account)||String(e.memo||'').includes('출장비');
+// 출장비(숙박비·일비 등) 전표가 있으면 ERP 등록 때 Konabase 출장신청서 기안문을 첨부해야 한다.
+// 자꾸 빠뜨려서 목록 위·내보내기 직후에 알려준다.
+function tripDocReminder(rows){
+  const trips=rows.filter(e=>TRIP_ACCOUNTS.includes(e.account));
+  if(!trips.length)return '';
+  const lodging=trips.filter(e=>/숙박/.test(String(e.memo||''))).length;
+  const what=lodging ? `숙박비 ${lodging}건 등 출장비 ${trips.length}건` : `출장비 ${trips.length}건`;
+  return `이번 달에 ${what}이 있습니다. ERP 등록 때 Konabase 출장신청서 기안문을 꼭 함께 첨부하세요.`;
+}
 
 // 미지급금 적요: 해당 월의 경비 종류를 나열한다. 예) "9월 출장, 교통비 경비"
 function payableMemo(month,rows){
@@ -641,6 +650,10 @@ function renderList(){
   const emptyErp=document.getElementById('emptyStateErp');
   document.getElementById('listMonthLabel').textContent=label;
   document.getElementById('listCountErp').textContent=`${rows.length}건`;
+  const tripDoc=document.getElementById('tripDocReminder');
+  const tripMsg=tripDocReminder(rows);
+  tripDoc.hidden=!tripMsg;
+  tripDoc.innerHTML=tripMsg ? '📎 '+escapeHtml(tripMsg).replace('출장신청서','<b>출장신청서</b>') : '';
   
   const lastDay = new Date(y, viewDate.getMonth() + 1, 0).getDate();
   document.getElementById('erpAccountingDate').textContent = `${y}.${String(m).padStart(2, '0')}.${String(lastDay).padStart(2, '0')}`;
@@ -2155,7 +2168,11 @@ exportBtn.onclick = async () => {
     const content = await zip.generateAsync({type:'blob'});
     saveAs(content, `전표_${ms}.zip`);
 
-    if(imgCount === 0) await showAlert('저장된 영수증 이미지가 없어 엑셀만 압축했습니다.');
+    const notes = [];
+    if(imgCount === 0) notes.push('저장된 영수증 이미지가 없어 엑셀만 압축했습니다.');
+    const tripMsg = tripDocReminder(rows);
+    if(tripMsg) notes.push(tripMsg);
+    if(notes.length) await showAlert(notes.join('\n\n'));
   } catch(err){
     console.error(err.message);
     await showAlert('내보내기 중 오류가 발생했습니다.');

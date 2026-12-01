@@ -161,6 +161,8 @@
       </div>
       <span class="count" id="listCountErp" style="margin:0; font-size:13px; font-weight:600; color:var(--ink-3);"></span>
     </div>
+    <!-- 이 달에 출장비(숙박비·일비 등)가 있을 때만 보인다. 출장신청서를 자꾸 빠뜨려서 넣은 안내. -->
+    <div class="trip-doc-reminder" id="tripDocReminder" hidden></div>
     <div class="table-scroll">
       <table>
         <thead>
@@ -370,6 +372,7 @@
               <b id="perDiemTotal"></b>
             </div>
             <div class="pd-note" id="perDiemNote"></div>
+            <div class="pd-doc">📎 ERP 등록 때 Konabase <b>출장신청서</b> 기안문을 꼭 함께 첨부하세요.</div>
           </div>
         </div>
         <div class="add-actions">
@@ -510,7 +513,7 @@
   <!-- CONFIRM MODAL (공용 확인창 — 브라우저 기본 confirm 대체) -->
   <div class="overlay" id="appConfirmOverlay" style="z-index: 90;">
     <div class="modal card" style="max-width:320px; padding:24px;">
-      <p id="appConfirmMessage" style="font-size:15px; font-weight:600; color:var(--ink); line-height:1.55; margin-bottom:22px; text-align:center;"></p>
+      <p id="appConfirmMessage" style="white-space:pre-line; font-size:15px; font-weight:600; color:var(--ink); line-height:1.55; margin-bottom:22px; text-align:center;"></p>
       <div style="display:flex; gap:10px;">
         <button class="btn btn-ghost" id="appConfirmCancelBtn" style="flex:1; height:44px; background:var(--surface-2); color:var(--ink); border:none;">취소</button>
         <button class="btn btn-primary" id="appConfirmOkBtn" style="flex:1; height:44px;">확인</button>
