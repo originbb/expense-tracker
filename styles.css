@@ -468,7 +468,7 @@
   }
   .erp-grid-right {
     display: grid; 
-    grid-template-columns: 45px 1fr; 
+    grid-template-columns: max-content minmax(0, 1fr); 
     row-gap: 10px; 
     column-gap: 8px; 
     align-items: center;

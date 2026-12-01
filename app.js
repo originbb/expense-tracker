@@ -168,6 +168,8 @@ function accountFromMemo(memo){
 // 해외출장비도 같은 출장신청서 기안을 거치는 출장 경비라 함께 취급한다.
 const TRIP_ACCOUNTS=['(판)여비교통비-(국내출장비)','(판)여비교통비-(해외출장비)'];
 const COMPANY_VENDOR='코나아이';
+// 미지급금(대변) 행의 ERP 관리항목 '관리지점' 값
+const PAYABLE_BRANCH='서울_코나아이';
 const PROOF_PERSONAL_CARD='지출증빙_개인카드';
 const isTripExpense=e=>TRIP_ACCOUNTS.includes(e.account)||String(e.memo||'').includes('출장비');
 
@@ -472,6 +474,17 @@ function filtered(){
 }
 
 let currentReceiptViewId = null;
+// 하단 박스 사원 칸: 로그인 회원은 가입 이름, 게스트는 안내 문구
+function currentUserName(){
+  return isLoggedIn() ? (localStorage.getItem('expense_user_name') || '사원명 입력') : '사원명 입력';
+}
+
+// 하단 박스 관리항목 전환. 미지급금 행은 거래처 대신 관리지점을 보여준다.
+function setPayableMgmt(isPayable){
+  document.querySelectorAll('#erpPreviewPanel [data-mgmt="vendor"]').forEach(el => el.hidden = isPayable);
+  document.querySelectorAll('#erpPreviewPanel [data-mgmt="branch"]').forEach(el => el.hidden = !isPayable);
+}
+
 function resetReceiptViewer() {
   const viewer = document.getElementById('receiptViewerContent');
   if (!viewer) return;
@@ -575,7 +588,8 @@ function renderList(){
         if (e) {
           const trip = isTripExpense(e);
           document.getElementById('previewVendor').value = trip ? COMPANY_VENDOR : (e.vendor || '');
-          document.getElementById('previewName').value = e.employeeName || (isLoggedIn() ? (localStorage.getItem('expense_user_name') || '사원명 입력') : '사원명 입력');
+          setPayableMgmt(false);
+          document.getElementById('previewName').value = e.employeeName || currentUserName();
           const pf = document.getElementById('previewProof');
           if(pf) pf.value = trip ? '' : PROOF_PERSONAL_CARD;
         }
@@ -588,10 +602,12 @@ function renderList(){
         tbodyErp.querySelectorAll('.erp-row').forEach(r => r.style.background = '');
         totalRow.style.background = 'var(--blue-soft)';
         
-        // 미지급금 클릭 시 하단 박스 항목 변경
-        const userName = isLoggedIn() ? (localStorage.getItem('expense_user_name') || '사원명 입력') : '사원명 입력';
-        document.getElementById('previewVendor').value = '코나아이';
-        document.getElementById('previewName').value = userName;
+        // 미지급금 클릭 시 하단 박스를 ERP 관리항목(사원·관리지점)으로 바꾼다.
+        // 사원은 로그인한 사람의 이름이라 사용자마다 다르게 나온다.
+        setPayableMgmt(true);
+        document.getElementById('previewVendor').value = '';
+        document.getElementById('previewName').value = currentUserName();
+        document.getElementById('previewBranch').value = PAYABLE_BRANCH;
         const pf = document.getElementById('previewProof');
         if(pf) pf.value = ''; // 증빙 없음
         

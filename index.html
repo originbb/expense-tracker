@@ -211,11 +211,15 @@
       <!-- Right Management Items -->
       <div class="erp-right-col">
         <div class="erp-grid-right">
-          <div class="erp-label">거래처</div>
-          <div><input type="text" class="erp-input" id="previewVendor" style="font-weight: 700; color: var(--blue);"></div>
+          <!-- 비용 전표 행: 거래처·사원 / 미지급금 행: 사원·관리지점 (ERP 관리항목과 같은 순서) -->
+          <div class="erp-label" data-mgmt="vendor">거래처</div>
+          <div data-mgmt="vendor"><input type="text" class="erp-input" id="previewVendor" style="font-weight: 700; color: var(--blue);"></div>
           
           <div class="erp-label">사원</div>
           <div><input type="text" class="erp-input" id="previewName" style="font-weight: 700; color: var(--blue);"></div>
+
+          <div class="erp-label" data-mgmt="branch" hidden>관리지점</div>
+          <div data-mgmt="branch" hidden><input type="text" class="erp-input" id="previewBranch" style="font-weight: 700; color: var(--blue);"></div>
         </div>
       </div>
     </div>
