@@ -167,6 +167,50 @@ function accountFromMemo(memo){
 // 출장비 전표: 거래처는 회사(코나아이)로 고정하고 증빙란은 비워둔다.
 // 해외출장비도 같은 출장신청서 기안을 거치는 출장 경비라 함께 취급한다.
 const TRIP_ACCOUNTS=['(판)여비교통비-(국내출장비)','(판)여비교통비-(해외출장비)'];
+
+/* 숙박비 → 일비 자동 추가.
+   일비는 숙박 1박당 25,000원이고, 숙박비와 일비 박 수가 맞지 않으면 반려된다(NOTE_TRIP_LODGING).
+   영수증에 박 수가 없으면 금액으로 추정해 미리 채우고 사용자가 고칠 수 있게 한다.
+   1박은 보통 7만원이지만 10만원대 1박도 있어, 13만 5천원부터 2박으로 본다.
+   그 위로는 7만원마다 1박씩 늘린다(20만 5천원부터 3박, 27만 5천원부터 4박).
+   해외출장 일비는 기준이 다를 수 있어 국내출장비만 대상으로 한다. */
+const PER_DIEM=25000;
+const LODGING_PER_NIGHT=70000;
+const LODGING_TWO_NIGHTS_FROM=135000;
+const PER_DIEM_ACCOUNT='(판)여비교통비-(국내출장비)';
+const isLodgingEntry=(account,memo)=>account===PER_DIEM_ACCOUNT && /숙박/.test(String(memo||''));
+const estimateNights=amount=>Math.min(30, Math.max(1,
+  Math.floor((Number(amount||0)-LODGING_TWO_NIGHTS_FROM)/LODGING_PER_NIGHT)+2));
+const perDiemMemo=nights=>`출장 일비 (${nights}박)`;
+// 영수증 글자에서 박 수를 읽는다. 금액 추정보다 정확하다(1박 12만원과 2박 14만원은 금액으로 구분이 안 된다).
+//   1) "2박", "1박2일" 같은 표기
+//   2) 체크인·체크아웃(입실·퇴실) 날짜 또는 "2026.11.10 ~ 2026.11.12" 같은 숙박 기간
+// 못 읽으면 0을 돌려주고, 그때만 금액으로 추정한다.
+function nightsFromReceipt(text){
+  const t=String(text||'');
+  const explicit=t.match(/(?<!\d)([1-9]|[12]\d|30)\s*박/);
+  if(explicit) return Number(explicit[1]);
+  const dateRe=/(20\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/g;
+  const toDay=m=>Date.UTC(Number(m[1]),Number(m[2])-1,Number(m[3]))/86400000;
+  const diff=(a,b)=>{const n=Math.round(toDay(b)-toDay(a));return n>=1&&n<=30?n:0;};
+  const lines=t.split(/\r?\n/);
+  // 한 줄에 날짜 두 개가 ~ 로 이어진 숙박 기간
+  for(const l of lines){
+    const ds=[...l.matchAll(dateRe)];
+    if(ds.length>=2 && /~|-\s*20\d{2}|부터|까지|기간/.test(l)){ const n=diff(ds[0],ds[1]); if(n) return n; }
+  }
+  // 체크인 줄과 체크아웃 줄의 날짜 (날짜가 다음 줄에 있는 경우도 본다)
+  const dateNear=re=>{
+    for(let i=0;i<lines.length;i++){
+      if(!re.test(lines[i]))continue;
+      for(const l of [lines[i],lines[i+1]||'']){ const d=[...l.matchAll(dateRe)][0]; if(d) return d; }
+    }
+    return null;
+  };
+  const cin=dateNear(/체크\s*인|입\s*실|check\s*-?\s*in/i);
+  const cout=dateNear(/체크\s*아웃|퇴\s*실|check\s*-?\s*out/i);
+  return cin&&cout ? diff(cin,cout) : 0;
+}
 const COMPANY_VENDOR='코나아이';
 // 미지급금(대변) 행의 ERP 관리항목 '관리지점' 값
 const PAYABLE_BRANCH='서울_코나아이';
@@ -278,6 +322,54 @@ let accountTouched=false;
 
 // 계정과목 값을 바꾸는 유일한 경로. 선택지에 없는 계정(예전 복리후생비, 직접 입력한 값 등)은
 // '직접 입력'으로 열고 텍스트 칸에 값을 넣어 보존한다. 그냥 넣으면 빈칸이 되어 수정 저장이 막힌다.
+// 숙박비 전표를 새로 입력할 때만 일비 박스를 보여준다. 수정 중에는 이미 일비를 만들었을 수 있어 숨긴다.
+// 박 수를 직접 고치면(perDiemNightsTouched) 금액을 바꿔도 덮어쓰지 않는다.
+let perDiemNightsTouched=false;
+let perDiemNightsSource='';   // 'receipt'면 영수증에서 읽은 박 수
+function renderPerDiem(){
+  const box=document.getElementById('perDiemBox');
+  if(!box)return;
+  const show=editingId==null && isLodgingEntry(getAccountValue(), document.getElementById('fMemo').value);
+  box.hidden=!show;
+  if(!show)return;
+  const nightsEl=document.getElementById('perDiemNights');
+  // numVal은 아래에서 const로 정의돼 초기화 전에 불릴 수 있어 여기서 직접 계산한다.
+  const amount=Number(document.getElementById('fDebit').value.replace(/[^0-9]/g,'')||0);
+  if(!perDiemNightsTouched) nightsEl.value=estimateNights(amount);
+  document.getElementById('perDiemNote').textContent = perDiemNightsSource==='receipt'
+    ? `영수증에서 ${nightsEl.value}박으로 읽었습니다. 실제와 다르면 고쳐 주세요.`
+    : '영수증에 박 수가 없어 금액으로 추정했습니다(13만 5천원 미만 1박, 이상 2박). 실제와 다르면 고쳐 주세요.';
+  const n=perDiemNights();
+  document.getElementById('perDiemTotal').textContent=n ? `${won(PER_DIEM*n)}원` : '박 수를 입력하세요';
+  box.classList.toggle('off', !document.getElementById('perDiemOn').checked);
+}
+// 숙박비 전표 base에 딸린 일비 전표를 만든다. 실패하면 false (숙박비 전표는 이미 저장된 상태)
+function perDiemItem(base,nights){
+  return { date:base.date, account:PER_DIEM_ACCOUNT, debit:PER_DIEM*nights, credit:0,
+    memo:perDiemMemo(nights), vendor:'', department:'', employeeName:base.employeeName };
+}
+// 게스트 전표 id는 Date.now()라 같은 밀리초에 두 건을 만들면 겹친다. 기존 최댓값보다 크게 잡는다.
+function nextGuestId(){
+  return Math.max(Date.now(), ...entries.map(e=>Number(e.id)||0)) + 1;
+}
+async function addPerDiemEntry(base,nights){
+  if(!nights)return true;
+  const item=perDiemItem(base,nights);
+  if(!isLoggedIn()){ entries.push({ id:nextGuestId(), ...item }); return true; }
+  try{
+    const res=await fetch('/api/expenses',{ method:'POST',
+      headers:{ 'Content-Type':'application/json', ...getHeaders() }, body:JSON.stringify(item) });
+    if(!res.ok)return false;
+    entries.push(await res.json());
+    return true;
+  }catch(err){ console.error(err.message); return false; }
+}
+// 일비를 만들 박 수. 박스가 꺼져 있거나 값이 이상하면 0
+function perDiemNights(){
+  const n=Math.floor(Number(document.getElementById('perDiemNights').value));
+  return Number.isFinite(n) && n>=1 && n<=30 ? n : 0;
+}
+
 function setAccountValue(acc){
   const sel=document.getElementById('fAccount');
   const custom=document.getElementById('fAccountCustom');
@@ -291,6 +383,7 @@ function setAccountValue(acc){
   }
   syncCustomAccount();
   renderAccountHint();
+  renderPerDiem();
 }
 // 목록에 표시할 계정과목. 입력이 필요한 전표는 빨간 글씨로 눈에 띄게 한다.
 function accountCell(acc){
@@ -409,6 +502,11 @@ fDebitEl.addEventListener('input',()=>{
   fDebitEl.value=raw?Number(raw).toLocaleString('ko-KR'):'';
 });
 const numVal=el=>Number(el.value.replace(/[^0-9]/g,'')||0);
+
+['fMemo','fDebit','fAccountCustom'].forEach(id=>document.getElementById(id).addEventListener('input',renderPerDiem));
+document.getElementById('fAccount').addEventListener('change',renderPerDiem);
+document.getElementById('perDiemOn').addEventListener('change',renderPerDiem);
+document.getElementById('perDiemNights').addEventListener('input',()=>{perDiemNightsTouched=true;perDiemNightsSource='';renderPerDiem();});
 
 // 입력하면 해당 칸 누락 강조 해제
 ['fDate','fMemo','fAccount','fDebit'].forEach(id=>{
@@ -1013,6 +1111,7 @@ function startEdit(id){
   document.getElementById('addTitle').textContent='전표 수정';
   document.getElementById('addBtn').textContent='수정 저장';
   document.getElementById('addContinueBtn').style.display='none';
+  renderPerDiem();
   openModal();
 }
 
@@ -1034,6 +1133,10 @@ function resetForm(){
   document.getElementById('addBtn').textContent='전표 추가';
   document.getElementById('addContinueBtn').style.display='';
   document.getElementById('fDate').value=ymd(new Date());
+  perDiemNightsTouched=false;
+  perDiemNightsSource='';
+  document.getElementById('perDiemOn').checked=true;
+  renderPerDiem();
 }
 
 async function submitEntry(){
@@ -1059,6 +1162,15 @@ async function submitEntry(){
     }
   });
   if(firstBad){firstBad.focus();return false;}
+
+  // 숙박비 새 전표면 일비도 함께 만든다. 체크했는데 박 수가 비었으면 저장하지 않는다.
+  const wantPerDiem=editingId==null && isLodgingEntry(account,memo) && document.getElementById('perDiemOn').checked;
+  const perDiem=wantPerDiem ? perDiemNights() : 0;
+  if(wantPerDiem && !perDiem){
+    await showAlert('일비를 만들 숙박 일수(1~30박)를 입력해 주세요. 일비가 필요 없으면 체크를 해제하세요.');
+    document.getElementById('perDiemNights').focus();
+    return false;
+  }
 
   const data={
     date,account,
@@ -1100,6 +1212,9 @@ async function submitEntry(){
             await renameImage(pendingReceiptImageId, saved.id);
             pendingReceiptImageId = null;
           }
+          if (!(await addPerDiemEntry(data, perDiem))) {
+            await showAlert(`숙박비 전표는 저장됐지만 일비 전표(${won(PER_DIEM*perDiem)}원) 저장에 실패했습니다. 직접 추가해 주세요.`);
+          }
         }
         flashSave('저장됨');
       } else {
@@ -1125,6 +1240,7 @@ async function submitEntry(){
         await renameImage(pendingReceiptImageId, newLocalId);
         pendingReceiptImageId = null;
       }
+      await addPerDiemEntry(data, perDiem);
     }
     localStorage.setItem(STORAGE_KEY,JSON.stringify(entries));
     flashSave('저장됨');
@@ -1296,10 +1412,12 @@ function parseReceipt(text){
   const fullText = text.replace(/\s+/g, '').toLowerCase();
   let categoryKeyword = '';   // 사용처와 합쳐 쓰는 적요 키워드 (예: "○○ 식대")
   let memoOverride = '';      // 사용처 키워드 기반 고정 적요
-  if(/모텔|호텔|motel|hotel|숙박|여관|리조트|콘도|펜션|여행/.test(fullText)) {
+  // 체크인·체크아웃이 찍힌 영수증은 상호에 호텔·모텔이 없어도(예: ○○스테이) 숙박이다. '스테이'는 스테이크와 겹쳐 넣지 않는다.
+  if(/모텔|호텔|motel|hotel|숙박|여관|리조트|콘도|펜션|여행|호스텔|게스트하우스|체크인|체크아웃|입실|퇴실|check-?in|check-?out/.test(fullText)) {
     result.account = '(판)여비교통비-(국내출장비)';
     categoryKeyword = '숙박비';
     memoOverride = '출장 숙박비';
+    result.nights = nightsFromReceipt(text);   // 0이면 저장 시 금액으로 추정
   } else if(/한국철도공사|코레일|korail|ktx|srt|철도|기차/.test(fullText)) {
     result.account = '(판)여비교통비-(시내교통비)';
     categoryKeyword = '기차비';
@@ -1690,6 +1808,7 @@ async function fillFromReceipt(files){
 // fillFromReceipt의 본문. 잠금 해제를 호출부의 finally에 맡기기 위해 분리했다.
 async function runReceiptScan(files){
   let successCount=0;
+  let perDiemCount=0;   // 일비 전표를 함께 만든 숙박 영수증 수
   for(let i=0; i<files.length; i++){
     const file = files[i];
     ocrBar.style.width='0%';
@@ -1734,6 +1853,11 @@ async function runReceiptScan(files){
         document.getElementById('fDebit').value=Number(r.amount).toLocaleString('ko-KR');
         document.getElementById('fMemo').value=r.memo || '';
         document.getElementById('fVendor').value=r.vendor;
+        if(r.nights) {
+          document.getElementById('perDiemNights').value=r.nights;
+          perDiemNightsTouched=true;
+          perDiemNightsSource='receipt';
+        }
         if(r.account) {
           setAccountValue(r.account);
           if(r.account===NEEDS_ACCOUNT) setTimeout(()=>document.getElementById('fAccountCustom').focus(),80);
@@ -1769,11 +1893,13 @@ async function runReceiptScan(files){
             const saved = await res.json();
             await saveImage(saved.id, saveUrl);
             entries.push(saved);
+            if (isLodgingEntry(item.account, item.memo) && await addPerDiemEntry(item, r.nights || estimateNights(item.debit))) perDiemCount++;
           }
         } else {
           // 게스트인 경우 로컬 전송
           await saveImage(tempId, saveUrl);
           entries.push({ id: tempId, ...item });
+          if (isLodgingEntry(item.account, item.memo) && await addPerDiemEntry(item, r.nights || estimateNights(item.debit))) perDiemCount++;
         }
       }
       successCount++;
@@ -1787,7 +1913,10 @@ async function runReceiptScan(files){
       localStorage.setItem(STORAGE_KEY,JSON.stringify(entries));
     }
     renderAll();
-    await showAlert(`${successCount}장의 영수증이 등록되었습니다. 목록에서 적요를 마저 채워주세요.`);
+    const perDiemMsg = perDiemCount
+      ? ` 숙박 영수증 ${perDiemCount}장에는 일비 전표를 함께 만들었습니다. 박 수는 영수증에서 읽거나, 없으면 금액으로 추정했으니(13만 5천원 미만 1박, 이상 2박) 맞는지 확인해 주세요.`
+      : '';
+    await showAlert(`${successCount}장의 영수증이 등록되었습니다. 목록에서 적요를 마저 채워주세요.${perDiemMsg}`);
   }
 }
 

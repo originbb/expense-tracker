@@ -360,6 +360,17 @@
             <label>사용처 <span class="opt">선택</span></label>
             <input type="text" id="fVendor" placeholder="예: 택시">
           </div>
+          <!-- 숙박비 전표일 때만 보인다. 저장하면 일비 전표(1박당 25,000원)를 함께 만든다. -->
+          <div class="per-diem" id="perDiemBox" hidden>
+            <label class="pd-check"><input type="checkbox" id="perDiemOn" checked> 일비 전표도 함께 만들기</label>
+            <div class="pd-row">
+              <span>숙박</span>
+              <input type="number" id="perDiemNights" min="1" max="30" inputmode="numeric" aria-label="숙박 일수">
+              <span>박 × 25,000원 =</span>
+              <b id="perDiemTotal"></b>
+            </div>
+            <div class="pd-note" id="perDiemNote"></div>
+          </div>
         </div>
         <div class="add-actions">
           <span class="hint" id="addHint"></span>

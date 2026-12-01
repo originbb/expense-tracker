@@ -362,6 +362,39 @@ test('밤 11시부터 새벽 6시 전까지가 야근 시간대다', async () =>
   for (const [t, expected] of cases) assert.equal(isLateNightTime(t), expected, `시각 ${t}`);
 });
 
+test('숙박비 일비 박 수: 영수증 표기 우선, 없으면 13만 5천원부터 2박으로 추정', async () => {
+  // 일비는 숙박 1박당 25,000원이고 숙박비와 박 수가 어긋나면 반려된다.
+  // 영수증에 박 수가 없어 금액으로 추정하고, 화면에서 사용자가 고칠 수 있다.
+  const js = await (await fetch(BASE + '/app.js')).text();
+  const start = js.indexOf('const PER_DIEM=');
+  const end = js.indexOf('\n\n', start);
+  assert.ok(start > 0, 'PER_DIEM을 찾지 못했다');
+  const { estimateNights, isLodgingEntry, nightsFromReceipt, PER_DIEM } = new Function(
+    js.slice(start, end) + '; return { estimateNights, isLodgingEntry, nightsFromReceipt, PER_DIEM };')();
+  assert.equal(PER_DIEM, 25000);
+  // 13만 5천원부터 2박, 그 위로 7만원마다 1박씩 (10만원대 1박이 있어서)
+  const cases = [[66853, 1], [70000, 1], [100000, 1], [120000, 1], [134999, 1], [135000, 2], [140000, 2],
+                 [204999, 2], [205000, 3], [275000, 4], [30000, 1], [0, 1], [9999999, 30]];
+  for (const [amount, nights] of cases) assert.equal(estimateNights(amount), nights, `${amount}원`);
+  // 영수증에 박 수·체크인/아웃이 있으면 금액보다 그걸 믿는다 (10만원짜리 1박, 2·3박 한 번에 결제)
+  const receipts = [
+    ['OO호텔\n객실 디럭스 1박\n합계 100,000원', 1],
+    ['스탠다드 2박 140,000원', 2],
+    ['1박2일 패키지', 1],
+    ['체크인 2026-11-10 15:00\n체크아웃 2026-11-13 11:00\n합계 210,000', 3],
+    ['입실일\n2026.11.10\n퇴실일\n2026.11.12', 2],
+    ['숙박기간 2026.11.10 ~ 2026.11.11', 1],
+    ['CHECK-IN 2026/11/20\nCHECK-OUT 2026/11/22', 2],
+    ['OO모텔 숙박\n승인일시 2026-11-10 23:10\n합계 120,000원', 0],
+  ];
+  for (const [text, nights] of receipts) assert.equal(nightsFromReceipt(text), nights, JSON.stringify(text));
+  // 국내출장비 + 적요에 '숙박'일 때만 대상 (일비 전표 자신이나 출장 택시비는 아니다)
+  assert.equal(isLodgingEntry('(판)여비교통비-(국내출장비)', '출장 숙박비'), true);
+  assert.equal(isLodgingEntry('(판)여비교통비-(국내출장비)', '출장 일비 (2박)'), false);
+  assert.equal(isLodgingEntry('(판)여비교통비-(국내출장비)', '영월 출장 택시비'), false);
+  assert.equal(isLodgingEntry('(판)여비교통비-(해외출장비)', '호텔 숙박비'), false);
+});
+
 test('서비스워커가 자바스크립트로 서빙된다', async () => {
   const res = await fetch(BASE + '/sw.js');
   assert.equal(res.status, 200);
