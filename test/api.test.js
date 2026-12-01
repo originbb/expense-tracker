@@ -274,6 +274,24 @@ test('app.js와 styles.css는 network-first로 서빙된다', async () => {
   assert.match(sw, /fromNetwork\.catch\(\(\) => caches\.match\(cacheKey\)/, '오프라인 폴백이 없다');
 });
 
+test('index.html은 app.js·styles.css를 내용 해시가 붙은 주소로 부른다', async () => {
+  // 주소가 /styles.css로 고정이면 옛 서비스워커(cache-first)를 쓰는 기기가
+  // 새 HTML + 옛 CSS를 섞어 화면이 깨진다(홈 화면 앱에서 실제 발생).
+  const html = await (await fetch(BASE + '/')).text();
+  const css = html.match(/href="\/styles\.css\?v=([0-9a-f]{10})"/);
+  const js = html.match(/src="\/app\.js\?v=([0-9a-f]{10})"/);
+  assert.ok(css, 'styles.css 주소에 버전 해시가 없다');
+  assert.ok(js, 'app.js 주소에 버전 해시가 없다');
+  // 해시는 실제 파일 내용에서 나와야 내용이 바뀔 때만 주소가 바뀐다
+  const { createHash } = await import('node:crypto');
+  const hashOf = async p => createHash('sha256').update(Buffer.from(await (await fetch(BASE + p)).arrayBuffer())).digest('hex').slice(0, 10);
+  assert.equal(css[1], await hashOf('/styles.css'), 'styles.css 해시가 파일 내용과 다르다');
+  assert.equal(js[1], await hashOf('/app.js'), 'app.js 해시가 파일 내용과 다르다');
+  // 버전이 붙은 주소로도 실제 파일이 나와야 한다 (catch-all의 HTML이 오면 안 된다)
+  const res = await fetch(BASE + `/styles.css?v=${css[1]}`);
+  assert.match(res.headers.get('content-type') || '', /text\/css/);
+});
+
 test('서비스워커 셸에 app.js와 styles.css가 포함된다', async () => {
   // 빠지면 오프라인에서 껍데기만 뜨고 앱이 죽는다.
   const sw = await (await fetch(BASE + '/sw.js')).text();

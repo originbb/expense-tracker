@@ -2,6 +2,7 @@ import express from 'express';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 import path from 'path';
+import fs from 'fs/promises';
 import dotenv from 'dotenv';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -967,9 +968,30 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: '존재하지 않는 API 경로입니다.' });
 });
 
+/* index.html이 app.js·styles.css를 내용 해시가 붙은 주소(/styles.css?v=abcd1234)로 부르게 한다.
+   HTML은 항상 network-first라 새 버전이 오는데, 옛 서비스워커(cache-first 시절)를 쓰는 기기는
+   /styles.css를 캐시에서 꺼내 새 HTML + 옛 CSS로 화면이 깨졌다(홈 화면 앱에서 실제 발생).
+   주소가 바뀌면 어느 캐시에도 걸리지 않으므로 서비스워커 버전과 무관하게 짝이 맞는다.
+   매 요청마다 읽어 해시하므로 로컬에서 파일을 고쳐도 서버 재시작 없이 반영된다. */
+const fileHash = buf => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 10);
+async function renderIndexHtml() {
+  const [html, appJs, css] = await Promise.all(
+    ['index.html', 'app.js', 'styles.css'].map(f => fs.readFile(path.join(__dirname, f)))
+  );
+  return html.toString('utf8')
+    .replace('href="/styles.css"', `href="/styles.css?v=${fileHash(css)}"`)
+    .replace('src="/app.js"', `src="/app.js?v=${fileHash(appJs)}"`);
+}
+
 // 이렇게 하면 server.js / local.db / package.json 등 민감 파일이 정적으로 다운로드되는 것을 막는다.
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'index.html'));
+app.get('*', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-cache');
+    res.type('html').send(await renderIndexHtml());
+  } catch (err) {
+    console.error('index.html 렌더링 실패:', err.message);
+    res.sendFile(path.join(__dirname, 'index.html'));
+  }
 });
 
 app.listen(PORT, () => {
