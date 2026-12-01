@@ -254,6 +254,16 @@
 
   tfoot td{background:var(--surface-2);font-weight:700;border-top:2px solid var(--line-2);border-bottom:none;font-variant-numeric:tabular-nums;}
   tfoot .lbl{color:var(--ink-2);font-weight:600;}
+  /* 모바일 전표 목록: 데스크톱 폭(780px)을 그대로 쓰면 금액 칸이 넓어 계정과목·차변·대변 사이가 휑하다.
+     열 폭은 index.html의 th 인라인 스타일이라 !important로 덮는다. */
+  @media(max-width:680px){
+    #erpContainer table{min-width:0;width:720px;}
+    #erpContainer th:nth-child(2){width:166px!important;}
+    #erpContainer th:nth-child(3),#erpContainer th:nth-child(4){width:82px!important;}
+    #erpContainer th:nth-child(2),#erpContainer td:nth-child(2){padding-right:4px;}
+    #erpContainer th:nth-child(3),#erpContainer td:nth-child(3),
+    #erpContainer th:nth-child(4),#erpContainer td:nth-child(4){padding-left:6px;padding-right:6px;}
+  }
 
   .empty-state{padding:54px 20px;text-align:center;color:var(--ink-3);font-size:14px;}
   .empty-state .big{font-size:30px;margin-bottom:10px;}
