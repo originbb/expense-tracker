@@ -227,6 +227,17 @@
   #undoBtn:hover{background:var(--blue-hover);}
   #undoBtn:disabled{opacity:.5;cursor:default;}
 
+  /* 모바일 전표 행 선택 시 뜨는 수정·삭제 바. 데스크톱에서는 표 안 버튼을 쓰므로 열리지 않는다. */
+  .row-action-bar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:79;display:none;align-items:center;gap:6px;
+    background:var(--glass-bg);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);
+    border:1px solid var(--glass-border);border-radius:var(--radius-pill);box-shadow:var(--shadow-lg);
+    padding:7px 6px 7px 16px;width:max-content;max-width:calc(100vw - 24px);}
+  .row-action-bar .rab-text{font-size:14px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;margin-right:4px;font-variant-numeric:tabular-nums;}
+  .row-action-bar button{flex:none;height:44px;border-radius:22px;border:1px solid var(--line);background:var(--surface);
+    font-family:var(--font);font-size:14px;font-weight:600;color:var(--ink);padding:0 13px;cursor:pointer;}
+  .row-action-bar .rab-del{color:var(--credit);}
+  .row-action-bar .rab-close{width:38px;padding:0;border:none;background:transparent;color:var(--ink-3);font-size:17px;}
+
   /* list */
   .list-card{overflow:hidden;}
   .list-head{display:flex;align-items:baseline;justify-content:space-between;padding:18px 22px 14px;border-bottom:1px solid var(--line);}
@@ -257,12 +268,20 @@
   /* 모바일 전표 목록: 데스크톱 폭(780px)을 그대로 쓰면 금액 칸이 넓어 계정과목·차변·대변 사이가 휑하다.
      열 폭은 index.html의 th 인라인 스타일이라 !important로 덮는다. */
   @media(max-width:680px){
-    #erpContainer table{min-width:0;width:720px;}
+    #erpContainer table{min-width:0;width:590px;}
     #erpContainer th:nth-child(2){width:166px!important;}
     #erpContainer th:nth-child(3),#erpContainer th:nth-child(4){width:82px!important;}
     #erpContainer th:nth-child(2),#erpContainer td:nth-child(2){padding-right:4px;}
     #erpContainer th:nth-child(3),#erpContainer td:nth-child(3),
     #erpContainer th:nth-child(4),#erpContainer td:nth-child(4){padding-left:6px;padding-right:6px;}
+    #erpContainer th:nth-child(5),#erpContainer td:nth-child(5){padding-right:16px;}
+    /* 작업 칸(수정·삭제)은 모바일에서 숨긴다. 맨 오른쪽이라 표를 옆으로 밀어야만 보였고,
+       44px 버튼 때문에 한 줄이 67px로 높았다. 대신 행을 누르면 화면 아래
+       수정·삭제 바(#rowActionBar)가 뜬다. 버튼이 빠진 행은 손가락으로 누를 만큼만 여백을 둔다. */
+    #erpContainer th:last-child,#erpContainer td:last-child{display:none;}
+    #erpContainer tbody td{padding-top:13px;padding-bottom:13px;}
+    #erpContainer tfoot td{padding-top:8px;padding-bottom:8px;}
+    .row-action-bar.open{display:flex;}
   }
 
   .empty-state{padding:54px 20px;text-align:center;color:var(--ink-3);font-size:14px;}

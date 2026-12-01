@@ -638,6 +638,7 @@ async function showReceiptInViewer(id) {
 }
 
 function renderList(){
+  hideRowActions();
   const rows=filtered();
   const y=viewDate.getFullYear(),m=viewDate.getMonth()+1;
   const label=`${String(y).slice(2)}년 ${m}월`;
@@ -705,6 +706,7 @@ function renderList(){
           if(pf) pf.value = trip ? '' : PROOF_PERSONAL_CARD;
         }
         showReceiptInViewer(id);
+        if (e) showRowActions(e, row.cells[0].textContent);
       };
     });
 
@@ -715,6 +717,7 @@ function renderList(){
         
         // 미지급금 클릭 시 하단 박스를 ERP 관리항목(사원·관리지점)으로 바꾼다.
         // 사원은 로그인한 사람의 이름이라 사용자마다 다르게 나온다.
+        hideRowActions();
         setPayableMgmt(true);
         document.getElementById('previewVendor').value = '';
         document.getElementById('previewName').value = currentUserName();
@@ -737,6 +740,30 @@ function renderList(){
     startEdit(ev.currentTarget.dataset.edit);
   });
 }
+
+/* 모바일 전표 행 수정·삭제 바. 표의 작업 칸은 모바일에서 숨기므로(styles.css)
+   행을 누르면 이 바로 수정·삭제한다. 데스크톱은 CSS가 바를 열지 않는다. */
+let rowActionId = null;
+function showRowActions(e, rowNo){
+  rowActionId = e.id;
+  const amt = e.debit ? won(e.debit) : won(e.credit || 0);
+  document.getElementById('rowActionText').textContent = `${rowNo} · ${amt}원`;
+  document.getElementById('rowActionBar').classList.add('open');
+}
+function hideRowActions(){
+  rowActionId = null;
+  document.getElementById('rowActionBar')?.classList.remove('open');
+}
+document.getElementById('rowActionEdit')?.addEventListener('click', () => {
+  const id = rowActionId; hideRowActions(); if (id != null) startEdit(String(id));
+});
+document.getElementById('rowActionDel')?.addEventListener('click', () => {
+  const id = rowActionId; hideRowActions(); if (id != null) askDelete(String(id));
+});
+document.getElementById('rowActionClose')?.addEventListener('click', () => {
+  hideRowActions();
+  document.querySelectorAll('#erpContainer .erp-row').forEach(r => r.style.background = '');
+});
 
 /* ---- 휴지통 + 삭제 되돌리기 ----
    삭제는 즉시 파기가 아니라 휴지통 이동이다. 회원은 서버 deleted_at,

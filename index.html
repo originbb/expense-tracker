@@ -298,6 +298,13 @@
   </div>
 
   <!-- UNDO TOAST -->
+  <!-- 모바일: 전표 행을 누르면 뜨는 수정·삭제 바 (표의 작업 칸은 모바일에서 숨김) -->
+  <div class="row-action-bar" id="rowActionBar" role="toolbar" aria-label="선택한 전표">
+    <span class="rab-text" id="rowActionText"></span>
+    <button type="button" id="rowActionEdit">✎ 수정</button>
+    <button type="button" class="rab-del" id="rowActionDel">✕ 삭제</button>
+    <button type="button" class="rab-close" id="rowActionClose" aria-label="닫기">✕</button>
+  </div>
   <div class="undo-toast" id="undoToast" role="status" aria-live="polite">
     <span id="undoToastText"></span>
     <button id="undoBtn">되돌리기</button>
