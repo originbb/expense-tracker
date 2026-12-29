@@ -81,6 +81,9 @@ self.addEventListener('fetch', (event) => {
   // API 응답은 캐시하지 않는다. 오래된 전표 목록을 보여주는 편이 못 보여주는 것보다 위험하다.
   if (url.pathname.startsWith('/api/')) return;
 
+  // 회사 계정 로그인 경로는 게이트웨이(다른 도메인)로 오가는 리다이렉트라 가로채지 않는다.
+  if (url.pathname.startsWith('/auth/')) return;
+
   // HTML은 network-first. 캐시 키는 항상 '/'로 고정한다.
   if (req.mode === 'navigate') {
     networkFirst(event, req, '/');

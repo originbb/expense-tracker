@@ -150,6 +150,9 @@ async function initDb() {
   try { await db.execute("ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 0"); } catch(e) {}
   // team 기능 제거: 기존 DB에 남아있는 team 컬럼 정리 (미지원 버전이면 무시)
   try { await db.execute("ALTER TABLE users DROP COLUMN team"); } catch(e) {}
+  // 사내 MS365 로그인으로 처음 연결된 시각. 처음 연결될 때만 token_version을 올려
+  // 같은 이메일로 예전에 발급된 비밀번호 로그인 토큰을 끊는다(아래 completeM365Login).
+  try { await db.execute("ALTER TABLE users ADD COLUMN m365_linked_at DATETIME"); } catch(e) {}
 
   await db.execute(`
     CREATE TABLE IF NOT EXISTS expenses (
@@ -387,6 +390,156 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     console.error(err);
     res.status(500).json({ error: '로그인 중 오류가 발생했습니다.' });
   }
+});
+
+/* --- 사내 MS365 로그인 (M365 게이트웨이) ---
+   흐름: /auth/m365/login → 게이트웨이(Microsoft 로그인) → /auth/m365/callback
+        → 게이트웨이 세션으로 신원(이름·이메일) 한 번 조회 → 이 앱의 JWT 발급.
+   게이트웨이 세션(session_id)은 신원 조회에만 쓰고 저장하지 않는다. 커넥터(Teams 등)를
+   쓰지 않으므로 그 세션 수명(1시간 남짓)에 앱 로그인을 묶지 않고 기존 30일 JWT를 쓴다.
+   api_key·session_id는 서버 밖으로 나가지 않는다. 브라우저를 지나는 값은
+   service_state·login_code와, JWT를 받아 갈 1회용 교환 코드(httpOnly 쿠키)뿐이다. */
+const M365_URL = process.env.M365_GATEWAY_URL;
+const M365_KEY = process.env.M365_GATEWAY_API_KEY;
+const M365_SERVICE_ID = 'expense-tracker'; // 게이트웨이 관리 화면의 service_id — 비밀 아님
+const M365_CALLBACK_PATH = '/auth/m365/callback';
+// 배포 주소. Render는 RENDER_EXTERNAL_URL을 자동으로 넣어 준다. 없으면 로컬 개발로 보고
+// 게이트웨이에 dev_callback(localhost)으로 돌아올 주소를 함께 보낸다.
+const PUBLIC_BASE_URL = process.env.APP_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '';
+const IS_PROD = Boolean(PUBLIC_BASE_URL);
+
+function readCookie(req, name) {
+  const raw = req.headers.cookie || '';
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i > -1 && part.slice(0, i).trim() === name) {
+      try { return decodeURIComponent(part.slice(i + 1).trim()); } catch { return ''; }
+    }
+  }
+  return '';
+}
+const shortCookie = { httpOnly: true, sameSite: 'lax', secure: IS_PROD, maxAge: 10 * 60 * 1000 };
+
+async function m365(pathname, { method = 'GET', headers, body } = {}) {
+  const res = await fetch(`${M365_URL}${pathname}`, {
+    method,
+    headers: { Authorization: `Bearer ${M365_KEY}`, ...(body && { 'Content-Type': 'application/json' }), ...headers },
+    body: body && JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+  if (!data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// 같은 사이트 경로만 따라간다 ("//evil.com", "/\\evil.com" 같은 외부 주소는 첫 화면으로)
+const safeReturn = (v) => (/^\/(?![/\\])/.test(v || '') ? v : '/');
+const loginFail = (res, msg) => res.redirect(`/?login_error=${encodeURIComponent(msg)}`);
+// 회사 계정 로그인은 사무실 공인 IP 하나를 여럿이 함께 쓰므로 비밀번호 로그인(15분 20회)보다 넉넉하게 둔다.
+// 비밀번호를 받지 않아 무차별 대입 대상이 아니다. 화면 이동(GET)에서 막히면 JSON 대신 안내로 돌려보낸다.
+const m365Limiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => (req.method === 'GET'
+    ? loginFail(res, '로그인 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.')
+    : res.status(429).json({ error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' }))
+});
+
+// 콜백 뒤 브라우저가 JWT를 받아 가는 1회용 교환 코드. 60초 · 1회용 · 메모리 보관.
+// JWT를 URL에 싣지 않으려고 둔다 (주소창·방문 기록·서버 로그에 남지 않게).
+const m365Handoffs = new Map();
+function putHandoff(payload) {
+  const now = Date.now();
+  for (const [k, v] of m365Handoffs) if (v.exp < now) m365Handoffs.delete(k);
+  const code = crypto.randomBytes(24).toString('base64url');
+  m365Handoffs.set(code, { ...payload, exp: now + 60 * 1000 });
+  return code;
+}
+
+// 게이트웨이 신원(이메일·이름)으로 이 앱의 사용자를 찾거나 만들어 JWT를 발급한다.
+// 기존 계정은 이메일(대소문자 무시)로 연결돼 전표가 그대로 보인다.
+async function completeM365Login(identity) {
+  const email = String(identity.email || '').trim();
+  // 사내 표시 이름은 '홍길동(Gildong Hong)' 꼴이다. ERP 사원 칸에는 한글 이름만 쓰므로 괄호 부분을 뗀다.
+  const gwName = String(identity.name || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+  if (!email.includes('@')) throw new Error('회사 계정에 이메일 정보가 없습니다.');
+
+  const found = await db.execute({
+    sql: 'SELECT * FROM users WHERE lower(email) = lower(?) ORDER BY (email = ?) DESC, id ASC',
+    args: [email, email]
+  });
+  let user = found.rows[0];
+  if (!user) {
+    // 비밀번호 로그인은 쓰지 않는 계정 — bcrypt 해시가 아니라 비교가 항상 실패한다.
+    await db.execute({
+      sql: "INSERT INTO users (email, password_hash, name, m365_linked_at) VALUES (?, '!m365', ?, CURRENT_TIMESTAMP)",
+      args: [email, encryptPII(gwName)]
+    });
+    user = (await db.execute({ sql: 'SELECT * FROM users WHERE email = ?', args: [email] })).rows[0];
+  } else if (!user.m365_linked_at) {
+    // 처음 연결될 때만 예전 비밀번호 로그인 토큰을 끊는다. 매번 올리면 다른 기기가 로그아웃된다.
+    await db.execute({
+      sql: 'UPDATE users SET m365_linked_at = CURRENT_TIMESTAMP, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?',
+      args: [user.id]
+    });
+    user = (await db.execute({ sql: 'SELECT * FROM users WHERE id = ?', args: [user.id] })).rows[0];
+  }
+
+  // 사원명은 사용자가 직접 넣은 값을 우선한다. 비어 있을 때만 회사 계정 이름으로 채운다.
+  // 저장값 기준으로 판단한다. decryptPII는 키 누락·복호화 실패에도 ''를 돌려주므로,
+  // 그 결과로 판단하면 암호화돼 있던 이름을 회사 계정 이름으로 영영 덮어쓸 수 있다.
+  let name = decryptPII(user.name);
+  if ((user.name == null || user.name === '') && gwName) {
+    name = gwName;
+    await db.execute({ sql: 'UPDATE users SET name = ? WHERE id = ?', args: [encryptPII(name), user.id] });
+  }
+  const token = jwt.sign({ id: user.id, email: user.email, name, tv: Number(user.token_version || 0) }, JWT_SECRET, { expiresIn: '30d' });
+  return { token, email: user.email, name };
+}
+
+app.get('/auth/m365/login', m365Limiter, (req, res) => {
+  if (!M365_URL || !M365_KEY) return loginFail(res, '회사 계정 로그인이 아직 설정되지 않았습니다.');
+  const state = crypto.randomUUID(); // 요청마다 새 값 — 콜백에서 쿠키와 대조한다
+  res.cookie('m365_state', state, shortCookie);
+  res.cookie('m365_return', safeReturn(String(req.query.return_to || '/')), shortCookie);
+  const dev = IS_PROD ? '' : `&dev_callback=${encodeURIComponent(`http://localhost:${PORT}${M365_CALLBACK_PATH}`)}`;
+  res.redirect(`${M365_URL}/login?service_id=${encodeURIComponent(M365_SERVICE_ID)}&service_state=${encodeURIComponent(state)}${dev}`);
+});
+
+app.get(M365_CALLBACK_PATH, m365Limiter, async (req, res) => {
+  const expected = readCookie(req, 'm365_state');
+  const back = safeReturn(readCookie(req, 'm365_return'));
+  res.clearCookie('m365_state');
+  res.clearCookie('m365_return');
+  // service_state 대조 — 공격자가 자기 계정의 login_code를 심는 것(로그인 주입)을 막는다
+  if (!expected || req.query.service_state !== expected) {
+    return loginFail(res, '로그인 상태가 일치하지 않습니다. 다시 로그인해 주세요.');
+  }
+  try {
+    const { session_id } = await m365('/api/sessions', { method: 'POST', body: { login_code: String(req.query.login_code || '') } });
+    const { user } = await m365('/api/me', { headers: { 'X-Session-Id': session_id } });
+    const result = await completeM365Login(user || {});
+    res.cookie('m365_handoff', putHandoff(result), { httpOnly: true, sameSite: 'lax', secure: IS_PROD, maxAge: 60 * 1000, path: '/api/auth/m365' });
+    const sep = back.includes('?') ? '&' : '?';
+    res.redirect(`${back}${sep}m365=1`);
+  } catch (err) {
+    // login_code 400은 원인(만료·재사용 등)을 나누지 않는다 — 대응은 다시 로그인 하나뿐이다.
+    console.error('MS365 로그인 실패:', err.message);
+    loginFail(res, '회사 계정 로그인에 실패했습니다. 다시 시도해 주세요.');
+  }
+});
+
+// 콜백이 심어 둔 1회용 코드(httpOnly 쿠키)를 JWT로 바꿔 준다. 응답 형식은 /api/auth/login과 같다.
+app.post('/api/auth/m365/exchange', m365Limiter, (req, res) => {
+  const code = readCookie(req, 'm365_handoff');
+  res.clearCookie('m365_handoff', { path: '/api/auth/m365' });
+  const entry = code && m365Handoffs.get(code);
+  if (code) m365Handoffs.delete(code);
+  if (!entry || entry.exp < Date.now()) {
+    return res.status(400).json({ error: '로그인 정보가 만료되었습니다. 다시 로그인해 주세요.' });
+  }
+  res.json({ token: entry.token, email: entry.email, name: entry.name });
 });
 
 // 비밀번호 재설정 - 인증 코드 요청
@@ -997,3 +1150,11 @@ app.get('*', async (req, res) => {
 app.listen(PORT, () => {
   console.log(`✅ 경비 전표 서버 실행 → http://localhost:${PORT}`);
 });
+
+// 배포 서버만 기동 때 게이트웨이에 콜백 주소를 등록한다(주소가 바뀌어도 따라간다).
+// 로컬은 등록하지 않고 dev_callback으로 돌아온다. 실패해도 서버는 계속 뜬다 — 콜백은 이미 등록돼 있을 수 있다.
+if (IS_PROD && M365_URL && M365_KEY) {
+  m365('/api/services/me/callback', { method: 'PUT', body: { callback_url: `${PUBLIC_BASE_URL.replace(/\/$/, '')}${M365_CALLBACK_PATH}` } })
+    .then(() => console.log('🔑 MS365 로그인 콜백 등록 완료'))
+    .catch(err => console.error('MS365 콜백 등록 실패:', err.message));
+}

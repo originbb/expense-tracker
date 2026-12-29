@@ -12,8 +12,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>영수증 스캔하면 끝! 초간단 전표 정리</title>
 <script>
-  // URL 쿼리 파라미터(?v=2 등) 자동 제거
-  if (window.location.search) {
+  // URL 쿼리 파라미터(?v=2 등) 자동 제거.
+  // 단, 회사 계정 로그인 결과(?m365=1 · ?login_error=)는 app.js가 읽고 직접 지운다.
+  if (window.location.search && !/[?&](m365|login_error)=/.test(window.location.search)) {
     window.history.replaceState({}, document.title, window.location.pathname);
   }
   // 깜빡임 방지: 저장된 수동 테마를 렌더 전에 적용 (기본값은 라이트모드)
@@ -403,6 +404,12 @@
       </div>
       <div class="modal-body" style="padding: 20px 22px;">
         <form id="authForm">
+          <!-- 사내 MS365 로그인 (M365 게이트웨이). 아래 이메일 로그인은 전환 기간 동안만 둔다. -->
+          <div class="m365-login">
+            <button type="button" class="btn btn-primary" id="m365LoginBtn">회사 계정(MS365)으로 로그인</button>
+            <p class="m365-hint">회사 메일로 가입한 계정은 그대로 연결돼 전표가 보입니다.</p>
+            <div class="m365-or"><span>또는 이메일로 로그인</span></div>
+          </div>
           <div class="form-grid">
             <div class="field c12" id="authNameContainer" style="display: none; margin-bottom: 14px;">
               <label>이름 (사원명) <span style="font-size: 12px; color: var(--ink-2); font-weight: normal; margin-left: 6px;">(선택)</span></label>

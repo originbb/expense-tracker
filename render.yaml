@@ -14,3 +14,9 @@ services:
         generateValue: true
       - key: PII_ENCRYPTION_KEY
         generateValue: true
+      # 사내 MS365 로그인 (M365 게이트웨이 관리 화면의 '.env 내려받기' 값). 콜백 주소는
+      # Render가 넣어 주는 RENDER_EXTERNAL_URL로 서버가 기동 때 스스로 등록한다.
+      - key: M365_GATEWAY_URL
+        sync: false
+      - key: M365_GATEWAY_API_KEY
+        sync: false

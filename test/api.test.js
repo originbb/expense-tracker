@@ -13,6 +13,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { rm } from 'node:fs/promises';
@@ -20,7 +21,7 @@ import { rm } from 'node:fs/promises';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DB_FILE = join(ROOT, 'test-api.db');
 
-let server, BASE, token, otherToken;
+let server, BASE, token, otherToken, gateway;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -72,9 +73,34 @@ before(async () => {
   await rm(DB_FILE, { force: true });
   const port = await freePort();
   BASE = `http://127.0.0.1:${port}`;
+  // 가짜 M365 게이트웨이. login_code 'code-<이름>' → 세션 'sess-<이름>' → GATEWAY_USERS[이름].
+  // .env의 실제 게이트웨이 주소·키는 아래 env로 덮어써서 테스트가 운영 게이트웨이를 부르지 않는다.
+  gateway = createHttpServer((req, res) => {
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (req.headers.authorization !== 'Bearer m365_test_key') return send(401, { ok: false, error: '키 오류' });
+    if (req.method === 'POST' && req.url === '/api/sessions') {
+      let body = '';
+      req.on('data', c => { body += c; });
+      req.on('end', () => {
+        const code = JSON.parse(body || '{}').login_code || '';
+        if (!code.startsWith('code-')) return send(400, { ok: false, error: '로그인 코드가 올바르지 않습니다.' });
+        send(200, { ok: true, session_id: 'sess-' + code.slice(5), expires_at: new Date(Date.now() + 3600e3).toISOString() });
+      });
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/me') {
+      const user = GATEWAY_USERS[String(req.headers['x-session-id'] || '').slice(5)];
+      return user ? send(200, { ok: true, user }) : send(404, { ok: false, error: '세션 없음', session_expired: true });
+    }
+    send(404, { ok: false, error: 'not found' });
+  });
+  await new Promise(r => gateway.listen(0, '127.0.0.1', r));
+  const gwUrl = `http://127.0.0.1:${gateway.address().port}`;
+
   server = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(port), TURSO_DATABASE_URL: `file:${DB_FILE}`, TURSO_AUTH_TOKEN: '', JWT_SECRET: 'test-secret-for-api-tests' }
+    env: { ...process.env, PORT: String(port), TURSO_DATABASE_URL: `file:${DB_FILE}`, TURSO_AUTH_TOKEN: '', JWT_SECRET: 'test-secret-for-api-tests',
+      M365_GATEWAY_URL: gwUrl, M365_GATEWAY_API_KEY: 'm365_test_key', APP_PUBLIC_URL: '', RENDER_EXTERNAL_URL: '' }
   });
   await waitForReady(server);
 
@@ -93,6 +119,7 @@ before(async () => {
 
 after(async () => {
   if (server) server.kill();
+  if (gateway) gateway.close();
   await rm(DB_FILE, { force: true });
   await rm(DB_FILE + '-journal', { force: true });
   await rm(DB_FILE + '-wal', { force: true });
@@ -401,4 +428,70 @@ test('서비스워커가 자바스크립트로 서빙된다', async () => {
   assert.match(res.headers.get('content-type') || '', /javascript/);
   assert.equal(res.headers.get('cache-control'), 'no-cache');
   assert.match(await res.text(), /addEventListener\('fetch'/);
+});
+
+/* ---- 회사 계정(MS365) 로그인 ---- */
+const GATEWAY_USERS = {
+  linked: { name: '게이트웨이 이름', email: 'API-Test@Example.local', department: '개발' },
+  fresh: { name: '신입 사원(New Person)', email: 'new.person@example.local', department: null }
+};
+const cookieOf = (res, name) => {
+  for (const c of res.headers.getSetCookie()) {
+    const [pair] = c.split(';');
+    if (pair.startsWith(name + '=') && pair.length > name.length + 1) return pair;
+  }
+  return '';
+};
+// 로그인 시작 → (게이트웨이) → 콜백까지. 게이트웨이 화면은 건너뛰고 콜백을 직접 부른다.
+async function m365Login(who, { tamperState = false } = {}) {
+  const start = await fetch(BASE + '/auth/m365/login', { redirect: 'manual' });
+  assert.equal(start.status, 302);
+  const to = new URL(start.headers.get('location'));
+  assert.equal(to.searchParams.get('service_id'), 'expense-tracker');
+  assert.match(to.searchParams.get('dev_callback') || '', /^http:\/\/localhost:\d+\/auth\/m365\/callback$/);
+  const state = to.searchParams.get('service_state');
+  const sent = tamperState ? 'someone-elses-state' : state;
+  const cb = await fetch(`${BASE}/auth/m365/callback?login_code=code-${who}&service_state=${encodeURIComponent(sent)}`,
+    { redirect: 'manual', headers: { Cookie: cookieOf(start, 'm365_state') } });
+  assert.equal(cb.status, 302);
+  return { location: cb.headers.get('location'), handoff: cookieOf(cb, 'm365_handoff') };
+}
+const exchange = (cookie) => fetch(BASE + '/api/auth/m365/exchange', { method: 'POST', headers: cookie ? { Cookie: cookie } : {} });
+
+test('회사 계정 로그인: state가 다르면 거절한다', async () => {
+  const r = await m365Login('linked', { tamperState: true });
+  assert.match(r.location, /^\/\?login_error=/);
+  assert.equal(r.handoff, '');
+});
+
+test('회사 계정 로그인: 기존 계정은 이메일(대소문자 무시)로 연결되고 교환 코드는 1회용이다', async () => {
+  const r = await m365Login('linked');
+  assert.equal(r.location, '/?m365=1');
+  assert.ok(r.handoff);
+  const res = await exchange(r.handoff);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.email, 'api-test@example.local'); // 기존 계정 그대로
+  assert.equal(data.name, '테스터');                   // 직접 넣은 사원명을 덮어쓰지 않는다
+  const list = await api('/api/expenses', { auth: data.token });
+  assert.equal(list.status, 200);
+  assert.ok(list.json.length > 0, '기존 전표가 보여야 한다');
+  // 처음 연결될 때 예전 비밀번호 로그인 토큰은 끊긴다
+  assert.equal((await api('/api/expenses', { auth: token })).status, 403);
+  // 같은 코드로 두 번 받을 수 없다
+  assert.equal((await exchange(r.handoff)).status, 400);
+  assert.equal((await exchange('')).status, 400);
+});
+
+test('회사 계정 로그인: 처음 오는 사람은 계정을 만들고 이름을 채운다', async () => {
+  const r = await m365Login('fresh');
+  const data = await (await exchange(r.handoff)).json();
+  assert.equal(data.email, 'new.person@example.local');
+  assert.equal(data.name, '신입 사원');
+  const list = await api('/api/expenses', { auth: data.token });
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.json, []);
+  // 비밀번호 로그인으로는 들어갈 수 없다
+  const pw = await api('/api/auth/login', { method: 'POST', body: { email: 'new.person@example.local', password: '!m365' } });
+  assert.equal(pw.status, 400);
 });

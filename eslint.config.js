@@ -14,7 +14,7 @@ import html from 'eslint-plugin-html';
 const browserGlobals = {
   window: 'readonly', document: 'readonly', navigator: 'readonly', location: 'readonly',
   localStorage: 'readonly', sessionStorage: 'readonly', indexedDB: 'readonly', caches: 'readonly',
-  fetch: 'readonly', Response: 'readonly', Request: 'readonly', Headers: 'readonly', URL: 'readonly',
+  fetch: 'readonly', Response: 'readonly', Request: 'readonly', Headers: 'readonly', URL: 'readonly', URLSearchParams: 'readonly', history: 'readonly',
   console: 'readonly', performance: 'readonly', alert: 'readonly', confirm: 'readonly',
   setTimeout: 'readonly', clearTimeout: 'readonly', setInterval: 'readonly', clearInterval: 'readonly',
   Image: 'readonly', FileReader: 'readonly', Blob: 'readonly', File: 'readonly', FormData: 'readonly',

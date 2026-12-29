@@ -2704,7 +2704,38 @@ function updateAuthUI() {
 /* ---- init ---- */
 function renderAll(){renderCalendar();renderList();}
 
+/* 회사 계정(MS365) 로그인에서 돌아왔을 때. 서버 콜백이 ?m365=1(성공) 또는 ?login_error=문구 를
+   붙여 이 화면으로 돌려보낸다. 성공이면 httpOnly 쿠키의 1회용 코드를 JWT로 바꿔 기존 로그인과
+   같은 자리(localStorage)에 넣는다. 주소창의 표시는 곧바로 지운다(새로고침 때 다시 처리하지 않게). */
+async function takeM365LoginResult() {
+  let params;
+  try { params = new URLSearchParams(location.search); } catch (e) { return {}; }
+  const ok = params.get('m365') === '1';
+  const error = params.get('login_error') || '';
+  if (!ok && !error) return {};
+  params.delete('m365'); params.delete('login_error');
+  const rest = params.toString();
+  history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+  if (error) return { error };
+  try {
+    const res = await fetch('/api/auth/m365/exchange', { method: 'POST', credentials: 'same-origin' });
+    const data = await res.json();
+    if (!res.ok) return { error: data.error || '회사 계정 로그인에 실패했습니다.' };
+    localStorage.setItem('expense_user_token', data.token);
+    localStorage.setItem('expense_user_email', data.email);
+    localStorage.setItem('expense_user_name', data.name || '');
+    return { loggedIn: true };
+  } catch (e) {
+    return { error: '서버 통신 오류: ' + (e.message || '알 수 없는 오류') };
+  }
+}
+
+document.getElementById('m365LoginBtn').onclick = () => {
+  location.href = '/auth/m365/login';
+};
+
 async function init() {
+  const m365 = await takeM365LoginResult();
   updateAuthUI();
   await loadEntries();
   if (sessionExpired) {
@@ -2717,6 +2748,17 @@ async function init() {
   renderAll();
   cleanupOldImages().catch(e=>console.error(e));
   purgeGuestTrash().catch(e=>console.error(e));
+  if (m365.error) {
+    showAlert(m365.error).then(() => openAuthModal());
+  } else if (m365.loggedIn) {
+    // 로그인 전 게스트로 입력해 둔 전표가 있으면 비밀번호 로그인 때처럼 옮길지 묻는다.
+    let guest = [];
+    try { guest = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch (e) { guest = []; }
+    if (guest.length > 0) {
+      document.getElementById('syncCountText').textContent = `${guest.length}건`;
+      document.getElementById('syncOverlay').classList.add('open');
+    }
+  }
 }
 
 document.getElementById('fDate').value=ymd(new Date());
