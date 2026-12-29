@@ -405,7 +405,8 @@
       <div class="modal-body" style="padding: 20px 22px;">
         <form id="authForm">
           <!-- 사내 MS365 로그인 (M365 게이트웨이). 아래 이메일 로그인은 전환 기간 동안만 둔다. -->
-          <div class="m365-login">
+          <!-- 회사 계정 로그인: Render(해외) 서버에서 게이트웨이 호출이 403으로 막혀 잠시 숨긴다. 허용되면 hidden만 지운다. -->
+          <div class="m365-login" hidden>
             <button type="button" class="btn btn-primary" id="m365LoginBtn">회사 계정(MS365)으로 로그인</button>
             <p class="m365-hint">회사 메일로 가입한 계정은 그대로 연결돼 전표가 보입니다.</p>
             <div class="m365-or"><span>또는 이메일로 로그인</span></div>
